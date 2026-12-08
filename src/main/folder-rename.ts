@@ -3,17 +3,78 @@ import path from 'path';
 import { parseReleaseName, readInstallInfo, writeInstallInfo } from './release-names';
 import type { FolderRenameResult, MisnamedFolder } from '../shared/ipc-types';
 import { tm } from './i18n';
+import { steamGameIdFromAppIdFile } from '../shared/game-source';
 
 /**
  * Assistant de renommage : les dossiers du dossier de jeux dont le nom
  * contient un ID DLsite sans être exactement cet ID (`[RJ01234567] Titre
- * v1.2`, `RJ01234567_fixed`, `rj01234567`) sont invisibles pour DLSGM. On
+ * v1.2`, `RJ01234567_fixed`, `rj01234567`), ou qui contiennent un jeu Steam
+ * (`steam_appid.txt` → `ST<numéro>`), sont invisibles pour DLSGM. On
  * les propose au renommage ; rien n'est renommé sans confirmation, et jamais
  * par-dessus un dossier existant. L'ancien nom (avec version et DLC) est
  * gardé dans `.dlsgm/install.json`.
  */
 
 const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
+
+const STEAM_APPID_FILE = 'steam_appid.txt';
+const STEAM_SEARCH_DEPTH = 3;
+const STEAM_SEARCH_MAX_ENTRIES = 3000;
+
+function readSteamAppIdFile(file: string): string | null {
+  try {
+    if (fs.statSync(file).size > 64) return null;
+    return steamGameIdFromAppIdFile(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ID `ST<numéro>` d'un jeu Steam acheté ailleurs, d'après son
+ * `steam_appid.txt` : à la racine du dossier, ou plus bas (`export/`,
+ * `<Projet>/Binaries/Win64/`) seulement si la racine contient un exécutable —
+ * sans quoi un dossier fourre-tout prendrait l'ID d'un des jeux qu'il range.
+ * Plusieurs numéros différents : aucun.
+ */
+export function findSteamGameId(dir: string): string | null {
+  const atRoot = readSteamAppIdFile(path.join(dir, STEAM_APPID_FILE));
+  if (atRoot) return atRoot;
+  let rootEntries: fs.Dirent[];
+  try {
+    rootEntries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  if (!rootEntries.some(e => (e.isFile() && /\.exe$/i.test(e.name)) || (e.isDirectory() && /\.app$/i.test(e.name)))) return null;
+
+  const found = new Set<string>();
+  let seen = rootEntries.length;
+  let level = rootEntries.filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => path.join(dir, e.name));
+  for (let depth = 1; depth <= STEAM_SEARCH_DEPTH && level.length > 0 && seen < STEAM_SEARCH_MAX_ENTRIES; depth++) {
+    const next: string[] = [];
+    for (const folder of level) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      seen += entries.length;
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          if (!entry.name.startsWith('.')) next.push(path.join(folder, entry.name));
+        } else if (entry.name.toLowerCase() === STEAM_APPID_FILE) {
+          const id = readSteamAppIdFile(path.join(folder, entry.name));
+          if (id) found.add(id);
+        }
+      }
+      if (seen >= STEAM_SEARCH_MAX_ENTRIES) break;
+    }
+    level = next;
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
 
 /** `otherIds` : jeux des autres dossiers de bibliothèque (un renommage vers l'un d'eux ferait un doublon). */
 export function findMisnamedFolders(destinationFolder: string, otherIds: Iterable<string> = []): MisnamedFolder[] {
@@ -24,7 +85,13 @@ export function findMisnamedFolders(destinationFolder: string, otherIds: Iterabl
     // Dossiers techniques de DLSGM (.dlsgm-import, .dlsgm-incoming) et cachés : jamais proposés.
     if (!entry.isDirectory() || entry.name.startsWith('.') || GAME_ID_REGEX.test(entry.name)) continue;
     const { gameId, version, dlc } = parseReleaseName(entry.name);
-    if (gameId) candidates.push({ folder: entry.name, root: destinationFolder, gameId, version, dlc });
+    if (gameId) {
+      candidates.push({ folder: entry.name, root: destinationFolder, gameId, version, dlc });
+      continue;
+    }
+    // Pas d'ID dans le nom : jeu Steam acheté ailleurs, reconnu à son steam_appid.txt.
+    const steamId = findSteamGameId(path.join(destinationFolder, entry.name));
+    if (steamId) candidates.push({ folder: entry.name, root: destinationFolder, gameId: steamId, version, dlc, source: 'steam' });
   }
   const counts = new Map<string, number>();
   for (const c of candidates) counts.set(c.gameId, (counts.get(c.gameId) ?? 0) + 1);

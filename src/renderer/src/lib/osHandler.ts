@@ -26,7 +26,7 @@ export async function openGameFolder(gameId: string): Promise<boolean> {
   try {
     const success = await window.electronAPI.openGameFolder(gameId);
     if (!success) {
-      throw new Error("Impossible d'ouvrir le dossier");
+      throw new Error(t("Impossible d'ouvrir le dossier"));
     }
     return true;
   } catch (error) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CircleCheck, FolderPen, TriangleAlert, X } from 'lucide-react';
 import type { FolderRenameResult, MisnamedFolder } from '../../../../shared/ipc-types';
 import { releaseLabel } from '../../lib/releaseInfo.js';
-import { misnamedPath } from '../../lib/libraryFolders.js';
+import { isAllSteam, misnamedPath } from '../../lib/libraryFolders.js';
 import { t } from '../../lib/i18n.js';
 
 export interface FolderRenameAssistantProps {
@@ -16,6 +16,18 @@ export interface FolderRenameAssistantProps {
 
 const conflictLabel = (conflict: NonNullable<MisnamedFolder['conflict']>) =>
   conflict === 'exists' ? t('un dossier porte déjà cet ID') : t('plusieurs dossiers pour cet ID');
+
+/** En-tête du bandeau : « ID DLsite », sauf si tous les dossiers proposés sont des jeux Steam (aucun ID dans leur nom). */
+function renameHeader(folders: MisnamedFolder[]): string {
+  if (isAllSteam(folders)) {
+    return folders.length > 1
+      ? t("{n} dossiers sont des jeux Steam sans être nommés d'après leur ID : la bibliothèque ne les voit pas. Renommer ?", { n: folders.length })
+      : t("1 dossier est un jeu Steam sans être nommé d'après son ID : la bibliothèque ne le voit pas. Renommer ?");
+  }
+  return folders.length > 1
+    ? t("{n} dossiers contiennent un ID DLsite sans être nommés exactement d'après lui : la bibliothèque ne les voit pas. Renommer ?", { n: folders.length })
+    : t("1 dossier contient un ID DLsite sans être nommé exactement d'après lui : la bibliothèque ne le voit pas. Renommer ?");
+}
 
 /**
  * Bandeau de la bibliothèque : dossiers qui contiennent un ID sans être
@@ -48,10 +60,11 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
         <p className="m-0 min-w-0 flex-1">
           {folders.length > 0 ? (
             <>
-              {folders.length > 1
-                ? t("{n} dossiers contiennent un ID DLsite sans être nommés exactement d'après lui : la bibliothèque ne les voit pas. Renommer ?", { n: folders.length })
-                : t("1 dossier contient un ID DLsite sans être nommé exactement d'après lui : la bibliothèque ne le voit pas. Renommer ?")}
+              {renameHeader(folders)}
               <span className="block text-text-secondary">{t("L'ancien nom (version, DLC) reste visible sur la page du jeu. Un dossier existant n'est jamais écrasé.")}</span>
+              {folders.some(f => f.source === 'steam') && (
+                <span className="block text-text-secondary">{t("Les dossiers marqués Steam n'ont pas d'ID DLsite : reconnus à leur fichier steam_appid.txt, ils sont renommés « ST » + numéro Steam et leur fiche vient de Steam.")}</span>
+              )}
             </>
           ) : (
             t('Renommage terminé.')
@@ -76,6 +89,7 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
                 <span className="min-w-0 truncate" title={misnamedPath(folder)}>{folder.folder}</span>
                 <span className="flex-shrink-0 text-text-secondary">→</span>
                 <span className="flex-shrink-0 font-mono font-semibold">{folder.gameId}</span>
+                {folder.source === 'steam' && <span className="flex-shrink-0 rounded-sm border border-current px-1 text-[11px] text-text-secondary">Steam</span>}
                 {releaseLabel(folder) && <span className="flex-shrink-0 text-text-secondary">({releaseLabel(folder)})</span>}
                 {folder.conflict && <span className="flex-shrink-0 text-danger">— {conflictLabel(folder.conflict)}</span>}
               </label>

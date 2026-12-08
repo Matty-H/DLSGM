@@ -138,7 +138,8 @@ function codesMatch(given: string, expected: string): boolean {
 function isDlsiteImageUrl(value: string): boolean {
   try {
     const url = new URL(value.startsWith('http') ? value : `https:${value}`);
-    return url.protocol === 'https:' && /(^|\.)dlsite\.(jp|com)$/.test(url.hostname);
+    // DLsite, ou le CDN d'images de Steam (fiches des jeux `ST…`).
+    return url.protocol === 'https:' && /(^|\.)(dlsite\.(jp|com)|steamstatic\.com)$/.test(url.hostname);
   } catch {
     return false;
   }

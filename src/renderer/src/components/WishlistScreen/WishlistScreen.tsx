@@ -16,6 +16,7 @@ import { t, uiLocale } from '../../lib/i18n.js';
 import { isAdultBlurred } from '../../lib/adultContent.js';
 import FollowedCircles from '../FollowedCircles/FollowedCircles';
 import type { LibraryCircle } from '../../lib/followedCircles.js';
+import { steamAppId, storePageUrl } from '../../../../shared/game-source';
 
 export interface WishlistScreenProps {
   /** Dossiers de jeux présents : quand ils changent, la liste est relue (jeux arrivés retirés). */
@@ -162,10 +163,10 @@ export default function WishlistScreen({ gameFolders, blurAdultContent, libraryC
                   <span className="mr-auto font-mono text-[11px] text-text-muted">{item.id}</span>
                   <button
                     type="button"
-                    onClick={() => window.electronAPI.openExternal(`https://www.dlsite.com/maniax/work/=/product_id/${item.id}.html`)}
+                    onClick={() => window.electronAPI.openExternal(storePageUrl(item.id))}
                     className="btn btn-ghost btn-icon"
-                    title={t('Voir sur DLsite')}
-                    aria-label={t('Voir {id} sur DLsite', { id: item.id })}
+                    title={steamAppId(item.id) !== null ? t('Voir sur Steam') : t('Voir sur DLsite')}
+                    aria-label={steamAppId(item.id) !== null ? t('Voir {id} sur Steam', { id: item.id }) : t('Voir {id} sur DLsite', { id: item.id })}
                   >
                     <ExternalLink size={16} strokeWidth={2.25} />
                   </button>

@@ -8,6 +8,11 @@ export function misnamedPath(folder: Pick<MisnamedFolder, 'root' | 'folder'>): s
   return folder.root.endsWith(sep) ? `${folder.root}${folder.folder}` : `${folder.root}${sep}${folder.folder}`;
 }
 
+/** Tous les dossiers proposés sont des jeux Steam (reconnus à `steam_appid.txt`, sans ID dans leur nom) ; faux pour une liste vide. */
+export function isAllSteam(folders: readonly Pick<MisnamedFolder, 'source'>[]): boolean {
+  return folders.length > 0 && folders.every(folder => folder.source === 'steam');
+}
+
 /**
  * Ajoute un dossier à la liste des dossiers supplémentaires : refusé (null)
  * s'il est vide, déjà présent, le dossier principal, ou l'un dans l'autre

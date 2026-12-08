@@ -46,6 +46,8 @@ export interface AppSettings {
   blurAdultContent: boolean;
   /** Animations de l'interface (renderer : animations.css) ; absent = activées. */
   animations?: boolean;
+  /** Les vignettes des jeux Steam (`ST…`) gardent le format paysage de leur image (renderer : lib/cardLayout) ; absent = activé. */
+  steamCardRatio?: boolean;
   /**
    * Lance les jeux dans Sandboxie-Plus (Windows), une sandbox par jeu —
    * voir src/main/sandboxie.ts. Si Sandboxie est introuvable, le lancement
@@ -854,6 +856,8 @@ export interface MisnamedFolder {
   dlc: boolean;
   /** Renommage impossible : `exists` = un dossier porte déjà cet ID, `duplicate` = plusieurs dossiers pour le même ID. */
   conflict?: 'exists' | 'duplicate';
+  /** `steam` : aucun ID dans le nom, jeu reconnu à son `steam_appid.txt` (ID `ST<numéro Steam>`). */
+  source?: 'steam';
 }
 
 /** Bilan de santé de la bibliothèque (src/main/library-health.ts) : constats seulement, rien n'est corrigé d'office. */

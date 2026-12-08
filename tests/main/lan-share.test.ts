@@ -70,6 +70,13 @@ describe('sanitizeMetadata', () => {
     expect(received.age_category).toBe('ALL_AGES');
   });
 
+  it("garde les images du CDN de Steam (fiches ST…), pas un hôte qui lui ressemble", () => {
+    const steam = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3576350/abc/header.jpg?t=1';
+    const received = sanitizeMetadata({ ...entry, work_image: steam, sample_images: [steam, 'https://steamstatic.com.evil.example/1.jpg', 'http://shared.akamai.steamstatic.com/2.jpg'] })!;
+    expect(received.work_image).toBe(steam);
+    expect(received.sample_images).toEqual([steam, 'manual', 'manual']);
+  });
+
   it('rejette une fiche sans nom ou en échec', () => {
     expect(sanitizeMetadata({ circle: 'x' })).toBeNull();
     expect(sanitizeMetadata({ work_name: 'x', fetchFailed: true })).toBeNull();

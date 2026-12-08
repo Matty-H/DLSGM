@@ -19,6 +19,7 @@ import { creatorValues, type CreatorField, type CreatorFilter } from '../../lib/
 import { gameCollectionIds, isInCollectionByRulesOnly, toggleGameCollection, type GameCollection } from '../../lib/collections.js';
 import type { PlaySession } from '../../../../shared/ipc-types';
 import { t, uiLocale } from '../../lib/i18n.js';
+import { steamAppId, storePageUrl } from '../../../../shared/game-source';
 
 // Sessions affichées sur la page du jeu (l'historique complet reste en cache).
 const RECENT_SESSIONS = 5;
@@ -240,14 +241,14 @@ export default function GameInfoDetails({
             <FolderOpen size={17} strokeWidth={2.25} />
           </button>
           <a
-            href={`https://www.dlsite.com/maniax/work/=/product_id/${gameId}.html`}
+            href={storePageUrl(gameId)}
             onClick={e => {
               e.preventDefault();
               window.electronAPI.openExternal(e.currentTarget.href);
             }}
             className="btn btn-icon"
-            title={t('Voir sur DLsite')}
-            aria-label={t('Voir sur DLsite')}
+            title={steamAppId(gameId) !== null ? t('Voir sur Steam') : t('Voir sur DLsite')}
+            aria-label={steamAppId(gameId) !== null ? t('Voir sur Steam') : t('Voir sur DLsite')}
           >
             <ExternalLink size={17} strokeWidth={2.25} />
           </a>

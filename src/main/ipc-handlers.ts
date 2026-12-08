@@ -8,6 +8,8 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { execFile, spawn } from 'child_process';
 import Store from './store';
 import { fetchWork } from './dlsite-fetcher';
+import { fetchSteamWork } from './steam-fetcher';
+import { steamAppId } from '../shared/game-source';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { applyDlsiteProxy, dlsiteFetch, protectProxySettings, testDlsiteConnection } from './dlsite-net';
 import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
@@ -31,6 +33,7 @@ import { listSaveSlots, readSave, writeSave } from './rpgmaker-saves';
 import { findLeProc, leInstalled, runWithLocaleEmulator } from './locale-emulator';
 import { CHEAT_TABLES_DIR, cheatTablePath, defaultCheatTable, findGamePid, importCheatTables, listCheatTables, listGameProcessInfo, readCheatTable, prepareCheatSession, resolveCheatEngine } from './cheat-engine';
 import { elevatedStartCommand, parseLaunchArguments } from './launch-args';
+import { finishImportedArchive, trashFiles, trashGameFolder } from './trash';
 import { DiskUsageScanner, diskInfo } from './disk-usage';
 import { DEFAULT_SCREENSHOT, ScreenCapturer, captureFileName, isCaptureName, listCaptures, sanitizeScreenshotSettings } from './screenshots';
 import { DEFAULT_OCR, OcrReader, groupOcrLines, sanitizeOcrSettings } from './ocr';
@@ -92,6 +95,7 @@ const settingsStore = new Store('settings.db', {
   language: 'en_US',
   blurAdultContent: true,
   animations: true,
+  steamCardRatio: true,
   sandboxLaunch: false,
   startFullscreen: false,
   lanSharePort: DEFAULT_LAN_PORT,
@@ -2196,14 +2200,13 @@ export function setupIpcHandlers(
   // (récupérable), jamais de suppression définitive. La fiche du cache reste,
   // comme pour tout jeu dont le dossier disparaît. Le chemin vient de l'ID
   // validé, jamais du renderer.
-  handle('trash-game-folder', async (event: IpcMainInvokeEvent, gameId: string) => {
-    assertGameId(gameId);
-    if (runningGames.has(gameId)) throw new Error(tm("Le jeu est en cours d'exécution : ferme-le d'abord."));
-    const gamePath = locateGame(await getLibraryRoots(), gameId);
-    if (!gamePath) return false;
-    await shell.trashItem(gamePath);
-    return true;
-  });
+  handle('trash-game-folder', (event: IpcMainInvokeEvent, gameId: string) =>
+    trashGameFolder(gameId, {
+      isRunning: id => runningGames.has(id),
+      locate: async id => locateGame(await getLibraryRoots(), id),
+      trash: target => shell.trashItem(target)
+    })
+  );
 
   handle('open-external', async (event: IpcMainInvokeEvent, url: string) => {
     if (!/^https?:\/\//i.test(url)) return false;
@@ -2389,17 +2392,7 @@ export function setupIpcHandlers(
   // Imports en échec faute de mot de passe, par retryId (même principe : pas de chemin venant du renderer).
   const passwordRetries = new Map<string, string>();
   /** Met des fichiers à la corbeille (jamais de suppression définitive : récupérable en cas d'erreur). */
-  const trashFiles = async (files: string[], result: TrashArchivesResult): Promise<void> => {
-    for (const file of files) {
-      if (!fs.existsSync(file)) continue;
-      try {
-        await shell.trashItem(file);
-        result.trashed++;
-      } catch (error) {
-        result.errors.push(`${path.basename(file)} : ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-  };
+  const trashItem = (target: string) => shell.trashItem(target);
   const importOne = async (file: string, destinationFolder: string, position: { index: number; total: number }, password?: string): Promise<ArchiveImportResult> => {
     // Avancement de l'extraction : un message par point de pourcentage au plus.
     const progress = { file: path.basename(file), ...position };
@@ -2423,18 +2416,17 @@ export function setupIpcHandlers(
       // Le jeu est en place : le renderer rescanne tout de suite, sans attendre les archives suivantes.
       getWindow()?.webContents.send('archive-import-progress', { ...progress, percent: 100, importedGameId: gameId });
       const result: ArchiveImportResult = { file: path.basename(file), gameId, version, dlc };
-      const volumes = archiveVolumes(file);
-      if ((await getSettings()).autoTrashImportedArchives === true) {
-        // Option « supprimer les archives importées » : seulement ici, donc après un import sans erreur.
-        const trashed: TrashArchivesResult = { trashed: 0, errors: [] };
-        await trashFiles(volumes, trashed);
-        if (trashed.errors.length === 0) return { ...result, archiveTrashed: true };
-        console.error(`Archive de ${gameId} non mise à la corbeille :`, trashed.errors.join(' ; '));
-      }
+      // Option « supprimer les archives importées » : seulement ici, donc après un import sans erreur.
       // Sinon (ou si la corbeille a échoué) : proposé par le renderer, qui ne fournit jamais de chemin.
-      const importId = crypto.randomUUID();
-      importedArchives.set(importId, volumes);
-      return { ...result, importId };
+      return await finishImportedArchive(result, archiveVolumes(file), {
+        autoTrash: (await getSettings()).autoTrashImportedArchives === true,
+        trash: trashItem,
+        remember: volumes => {
+          const importId = crypto.randomUUID();
+          importedArchives.set(importId, volumes);
+          return importId;
+        }
+      });
     } catch (error) {
       const result: ArchiveImportResult = { file: path.basename(file), error: error instanceof Error ? error.message : String(error) };
       if (error instanceof ArchivePasswordError) {
@@ -2556,7 +2548,7 @@ export function setupIpcHandlers(
       const files = importedArchives.get(importId);
       if (!files) continue;
       importedArchives.delete(importId);
-      await trashFiles(files, result);
+      await trashFiles(files, result, trashItem);
     }
     return result;
   });
@@ -2681,10 +2673,13 @@ export function setupIpcHandlers(
     return publicToolsInfo(await getGameToolsInfo(gameId));
   });
 
-  // --- Récupération des métadonnées DLsite (japonais + traductions) ---
+  // --- Récupération des métadonnées (japonais + traductions) : DLsite, ou Steam pour un ID `ST…` ---
+  const fetchAnyWork = (gameId: string, options?: { translations?: boolean }) =>
+    steamAppId(gameId) !== null ? fetchSteamWork(gameId, options) : fetchWork(gameId, options);
+
   handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string) => {
     assertGameId(gameId);
-    const { metadata, genreTranslations: learned } = await fetchWork(gameId);
+    const { metadata, genreTranslations: learned } = await fetchAnyWork(gameId);
     await genreTranslations.learn(learned);
     return metadata;
   });
@@ -2921,7 +2916,7 @@ export function setupIpcHandlers(
     store: wishlistStore,
     getDestinationFolder: async () => (await getSettings()).destinationFolder,
     isInLibrary: isGameInLibrary,
-    fetchMetadata: async gameId => (await fetchWork(gameId, { translations: false })).metadata,
+    fetchMetadata: async gameId => (await fetchAnyWork(gameId, { translations: false })).metadata,
 
     downloadImage: download,
     coverDir: () => path.join(getImgCacheDir(), '_wishlist')

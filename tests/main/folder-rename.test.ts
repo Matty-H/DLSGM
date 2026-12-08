@@ -3,6 +3,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listTree, makeTempDir, removeTempDir } from '../helpers';
 import { findMisnamedFolders, renameMisnamedFolders } from '../../src/main/folder-rename';
+import { steamAppId, steamGameId, steamGameIdFromAppIdFile, storePageUrl } from '../../src/shared/game-source';
 import { isAddressOnlyText, isSiteFileName, mergeReleaseNames, parseReleaseName, passwordsFromArchiveName, siteNames, passwordsFromFolder, passwordsFromText, readInstallInfo, writeInstallInfo } from '../../src/main/release-names';
 
 let library: string;
@@ -139,5 +140,61 @@ describe('assistant de renommage', () => {
     writeInstallInfo(path.join(library, 'RJ01234567 copie'), { source: 'RJ01234567_v3.rar', version: '3', dlc: false, date: 'x' });
     renameMisnamedFolders(library, ['RJ01234567 copie']);
     expect(readInstallInfo(path.join(library, 'RJ01234567'))?.source).toBe('RJ01234567_v3.rar');
+  });
+});
+
+describe('jeux Steam achetés ailleurs', () => {
+  const write = (file: string, content = '') => {
+    fs.mkdirSync(path.dirname(path.join(library, file)), { recursive: true });
+    fs.writeFileSync(path.join(library, file), content);
+  };
+
+  it('reconnaît steam_appid.txt à la racine ou sous un dossier qui a un exécutable', () => {
+    write('Jeu racine-v1.16a/steam_appid.txt', '3576350\n');
+    write('Jeu export 1.0.5.1/Jeu.exe');
+    write('Jeu export 1.0.5.1/export/steam_appid.txt', '3711590');
+    write('Petit numéro/steam_appid.txt', '440');
+    expect(findMisnamedFolders(library)).toEqual([
+      { folder: 'Petit numéro', root: library, gameId: 'ST000440', version: null, dlc: false, source: 'steam' },
+      { folder: 'Jeu racine-v1.16a', root: library, gameId: 'ST3576350', version: '1.16a', dlc: false, source: 'steam' },
+      { folder: 'Jeu export 1.0.5.1', root: library, gameId: 'ST3711590', version: null, dlc: false, source: 'steam' }
+    ]);
+  });
+
+  it("ne donne pas à un dossier fourre-tout l'ID d'un jeu qu'il range, ni un numéro douteux", () => {
+    // Pas d'exécutable à la racine : le steam_appid.txt d'un sous-dossier est celui d'un autre jeu.
+    write('A trier/Un jeu Steam/steam_appid.txt', '3576350');
+    write('A trier/Un jeu Steam/Jeu.exe');
+    // 480 = Spacewar (émulateurs Steam), contenu illisible, deux numéros différents.
+    write('Spacewar/steam_appid.txt', '480');
+    write('Illisible/steam_appid.txt', 'pas un numéro');
+    write('Deux numéros/Jeu.exe');
+    write('Deux numéros/a/steam_appid.txt', '111111');
+    write('Deux numéros/b/steam_appid.txt', '222222');
+    expect(findMisnamedFolders(library)).toEqual([]);
+  });
+
+  it("l'ID DLsite du nom l'emporte, et un dossier déjà nommé ST… n'est plus proposé", () => {
+    write('[RJ01234567] Titre/steam_appid.txt', '3576350');
+    write('ST3711590/steam_appid.txt', '3711590');
+    expect(findMisnamedFolders(library).map(f => [f.folder, f.gameId])).toEqual([['[RJ01234567] Titre', 'RJ01234567']]);
+  });
+
+  it("renomme en ST<numéro> et garde l'ancien nom", () => {
+    write('Jeu racine-v1.16a/steam_appid.txt', '3576350');
+    expect(renameMisnamedFolders(library, ['Jeu racine-v1.16a'])).toEqual([{ folder: 'Jeu racine-v1.16a', gameId: 'ST3576350' }]);
+    expect(fs.existsSync(path.join(library, 'ST3576350', 'steam_appid.txt'))).toBe(true);
+    expect(readInstallInfo(path.join(library, 'ST3576350'))).toMatchObject({ source: 'Jeu racine-v1.16a', version: '1.16a' });
+  });
+
+  it('identifiants et liens', () => {
+    expect(steamAppId('ST000440')).toBe(440);
+    expect(steamAppId('RJ01234567')).toBeNull();
+    expect(steamAppId('ST000000')).toBeNull();
+    expect(steamGameId(480)).toBeNull();
+    expect(steamGameIdFromAppIdFile('﻿3576350\r\n')).toBe('ST3576350');
+    expect(steamGameIdFromAppIdFile('12 34')).toBeNull();
+    expect(storePageUrl('ST000440')).toBe('https://store.steampowered.com/app/440/');
+    expect(storePageUrl('RJ01234567')).toBe('https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html');
   });
 });
