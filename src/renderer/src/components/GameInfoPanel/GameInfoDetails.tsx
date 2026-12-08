@@ -143,6 +143,17 @@ export default function GameInfoDetails({
       window.removeEventListener('blur', release);
     };
   }, []);
+  // Clic sur l'ID : copié dans le presse-papiers, confirmé un instant à la place de l'ID.
+  const [idCopied, setIdCopied] = useState(false);
+  useEffect(() => {
+    if (!idCopied) return;
+    const timer = setTimeout(() => setIdCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [idCopied]);
+  useEffect(() => setIdCopied(false), [gameId]);
+  const copyId = () => {
+    navigator.clipboard.writeText(gameId).then(() => setIdCopied(true), () => {});
+  };
   const ageCategory: string | undefined = gameData.age_category;
   const playButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -192,7 +203,7 @@ export default function GameInfoDetails({
               type="button"
               onClick={() => onCreatorClick({ field: 'circle', value: circle, makerId: gameData.maker_id, otherNames: [gameData.circle_en] })}
               title={t('Voir les œuvres de ce cercle')}
-              className="section-title pointer-events-auto text-text-secondary hover:text-text hover:underline"
+              className="section-title pointer-events-auto cursor-pointer text-text-secondary hover:text-text hover:underline"
             >
               {circle}
             </button>
@@ -207,7 +218,14 @@ export default function GameInfoDetails({
             {options.includes('AIP') && <span className="tag bg-black/50">{t('IA en partie')}</span>}
             {options.includes('TRI') && <span className="tag bg-black/50">{t("Version d'essai")}</span>}
             <PlatformIcons platforms={platforms} />
-            <span className="tag bg-black/50 font-mono text-text-muted">{gameId}</span>
+            <button
+              type="button"
+              onClick={copyId}
+              title={t("Copier l'ID")}
+              className="tag pointer-events-auto cursor-pointer border-0 bg-black/50 font-mono text-text-muted"
+            >
+              {idCopied ? t('Copié') : gameId}
+            </button>
           </div>
         </div>
       </div>
