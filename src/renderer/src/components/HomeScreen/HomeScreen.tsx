@@ -3,6 +3,7 @@ import GameCard from '../GameCard/GameCard';
 import type { Shelf, ShelfSize } from '../../lib/collections.js';
 import { t } from '../../lib/i18n.js';
 import { isAdultBlurred } from '../../lib/adultContent.js';
+import { cardRatio, DLSITE_CARD_RATIO } from '../../lib/cardLayout.js';
 
 export interface HomeScreenProps {
   shelves: Shelf[];
@@ -10,6 +11,8 @@ export interface HomeScreenProps {
   isLibraryEmpty: boolean;
   runningGames: Set<string>;
   blurAdultContent: boolean;
+  /** Réglage « Vignettes Steam au format Steam ». */
+  steamRatio: boolean;
   revealedGames: Set<string>;
   getWorkImageSrc: (gameId: string) => string;
   onOpenGame: (gameId: string) => void;
@@ -20,8 +23,8 @@ export interface HomeScreenProps {
   onEditCollection: (collectionId: string) => void;
 }
 
-// Largeur des jaquettes selon la taille choisie pour l'étagère.
-const CARD_WIDTH: Record<ShelfSize, string> = { small: 'w-[160px]', medium: 'w-[220px]', large: 'w-[300px]' };
+// Largeur d'une jaquette 4:3 selon la taille choisie pour l'étagère ; une jaquette d'un autre format garde la même hauteur.
+const CARD_WIDTH: Record<ShelfSize, number> = { small: 160, medium: 220, large: 300 };
 
 const noop = () => undefined;
 
@@ -35,6 +38,7 @@ export default function HomeScreen({
   isLibraryEmpty,
   runningGames,
   blurAdultContent,
+  steamRatio,
   revealedGames,
   getWorkImageSrc,
   onOpenGame,
@@ -88,7 +92,7 @@ export default function HomeScreen({
             // Padding : le halo de focus des jaquettes ne doit pas être rogné par le défilement horizontal.
             <div className="-mx-2 flex gap-5 overflow-x-auto px-2 py-2">
               {shelf.games.map(({ id, data }, index) => (
-                <div key={id} className={`${CARD_WIDTH[shelf.size]} flex-shrink-0`}>
+                <div key={id} className="flex-shrink-0" style={{ width: Math.round((CARD_WIDTH[shelf.size] * cardRatio(id, steamRatio)) / DLSITE_CARD_RATIO) }}>
                   <GameCard
                     enterIndex={Math.min(index, 10)}
                     gameId={id}
@@ -100,6 +104,7 @@ export default function HomeScreen({
                     onOpenInfo={onOpenGame}
                     onReveal={onReveal}
                     onFocusGame={noop}
+                    ratio={cardRatio(id, steamRatio)}
                   />
                 </div>
               ))}

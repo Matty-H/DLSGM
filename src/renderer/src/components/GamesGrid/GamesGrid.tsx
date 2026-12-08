@@ -1,14 +1,18 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import GameCard from '../GameCard/GameCard';
 import { animationsEnabled } from '../../hooks/animations';
+import { t } from '../../lib/i18n.js';
+import { isAdultBlurred } from '../../lib/adultContent.js';
+import { cardRatio, DLSITE_CARD_RATIO, hasMixedRatios, ROW_BASE_HEIGHT } from '../../lib/cardLayout.js';
+
+/** Cales de fin de grille justifiée : au moins autant que de vignettes par rangée sur un écran très large. */
+const FILLERS = 16;
 
 /** Rang à partir duquel les jaquettes apparaissent ensemble (cascade de ~0,4 s au plus). */
 const MAX_STAGGER = 20;
 
 /** Durée du glissement des jaquettes qui font place à un nouveau jeu ; `--anim-new-delay` (animations.css) attend la même durée. */
 const SHIFT_MS = 320;
-import { t } from '../../lib/i18n.js';
-import { isAdultBlurred } from '../../lib/adultContent.js';
 
 export interface GamesGridItem {
   id: string;
@@ -25,6 +29,8 @@ export interface GamesGridProps {
   newGameIds?: Set<string>;
   /** Change à chaque retour depuis la page d'un jeu : la cascade est rejouée sur les jaquettes visibles. */
   replayToken?: number;
+  /** Réglage « Vignettes Steam au format Steam » : les jeux Steam gardent le format paysage de leur image. */
+  steamRatio?: boolean;
   getWorkImageSrc: (gameId: string) => string;
   onOpenInfo: (gameId: string) => void;
   onReveal: (gameId: string) => void;
@@ -39,6 +45,7 @@ export default function GamesGrid({
   revealedGames,
   newGameIds,
   replayToken = 0,
+  steamRatio = false,
   getWorkImageSrc,
   onOpenInfo,
   onReveal,
@@ -113,10 +120,22 @@ export default function GamesGrid({
     return <div className="py-16 text-center text-text-muted">{t('Aucune œuvre ne correspond à ces filtres.')}</div>;
   }
 
+  // Formats mélangés (jeux Steam en paysage) : rangées justifiées au lieu de
+  // colonnes. Sans jeu Steam affiché, la grille ordinaire ne change pas.
+  const justified = hasMixedRatios(
+    games.map(game => game.id),
+    steamRatio
+  );
+
   return (
     // data-games-grid : repère utilisé par useKeyboardNavigation pour mesurer
-    // le nombre de colonnes (navigation haut/bas dans la grille).
-    <div ref={gridRef} data-games-grid className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+    // la place des jaquettes (navigation haut/bas dans la grille).
+    <div
+      ref={gridRef}
+      data-games-grid
+      className={justified ? 'flex flex-wrap items-start gap-5' : 'grid gap-5'}
+      style={justified ? undefined : { gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}
+    >
       {games.map(({ id, data }, index) => (
         <GameCard
           key={id}
@@ -133,8 +152,15 @@ export default function GamesGrid({
           onOpenInfo={onOpenInfo}
           onReveal={onReveal}
           onFocusGame={onFocusGame}
+          ratio={cardRatio(id, steamRatio)}
+          justified={justified}
         />
       ))}
+      {/* Cales sans hauteur : elles prennent la largeur libre de la dernière rangée, dont les vignettes s'étireraient sinon jusqu'à la remplir. */}
+      {justified &&
+        Array.from({ length: FILLERS }, (_, i) => (
+          <div key={`filler-${i}`} aria-hidden style={{ flex: `${DLSITE_CARD_RATIO} 1 ${Math.round(DLSITE_CARD_RATIO * ROW_BASE_HEIGHT)}px`, height: 0 }} />
+        ))}
     </div>
   );
 }

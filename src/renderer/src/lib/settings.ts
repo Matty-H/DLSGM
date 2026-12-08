@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS: Settings = {
   language: 'en_US',
   blurAdultContent: true,
   animations: true,
+  steamCardRatio: true,
   sandboxLaunch: false,
   startFullscreen: false,
   lanSharePort: 47821,

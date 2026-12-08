@@ -5,6 +5,7 @@ import { PLACEHOLDER_IMAGE } from '../../lib/constants.js';
 import { formatPlayTime } from '../../lib/timeFormatter.js';
 import { categoryLabel } from '../../lib/metadataManager.js';
 import { t } from '../../lib/i18n.js';
+import { DLSITE_CARD_RATIO, ROW_BASE_HEIGHT } from '../../lib/cardLayout.js';
 
 const AGE_LABELS: Record<string, string> = { R15: 'R15', R18: 'R18' };
 
@@ -24,6 +25,10 @@ export interface GameCardProps {
   enterIndex?: number;
   /** Jeu qui vient d'arriver dans la bibliothèque : entrée mise en avant (card-new) au lieu de la cascade. */
   isNew?: boolean;
+  /** Largeur / hauteur de la vignette (lib/cardLayout) ; absent = 4:3. */
+  ratio?: number;
+  /** Rangée justifiée (GamesGrid) : la vignette partage la largeur de sa rangée selon son format. */
+  justified?: boolean;
 }
 
 /**
@@ -41,7 +46,9 @@ export default function GameCard({
   onReveal,
   onFocusGame,
   enterIndex,
-  isNew = false
+  isNew = false,
+  ratio = DLSITE_CARD_RATIO,
+  justified = false
 }: GameCardProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   // Rang figé au montage : le changer en cours d'animation la ferait sauter.
@@ -71,8 +78,15 @@ export default function GameCard({
       aria-label={gameName}
       onFocus={() => onFocusGame(gameId)}
       onClick={() => onOpenInfo(gameId)}
-      className={`capsule aspect-[4/3] ${isFocused ? 'is-focused' : ''} ${enteredAsNew ? 'anim-card-new' : enterRank !== undefined ? 'anim-card-in' : ''}`}
-      style={enterRank && !enteredAsNew ? ({ '--anim-i': enterRank } as CSSProperties) : undefined}
+      className={`capsule ${isFocused ? 'is-focused' : ''} ${enteredAsNew ? 'anim-card-new' : enterRank !== undefined ? 'anim-card-in' : ''}`}
+      style={
+        {
+          aspectRatio: String(ratio),
+          // Même facteur d'étirement et même base (× le format) pour toute la rangée : toutes les vignettes y ont la même hauteur.
+          ...(justified ? { flex: `${ratio} 1 ${Math.round(ratio * ROW_BASE_HEIGHT)}px` } : null),
+          ...(enterRank && !enteredAsNew ? { '--anim-i': enterRank } : null)
+        } as CSSProperties
+      }
     >
       <img
         // Jaquette arrivée après l'affichage de la carte (fiche écrite avant ses

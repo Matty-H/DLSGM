@@ -10,6 +10,8 @@ export interface AppSettings {
   blurAdultContent: boolean;
   /** Animations de l'interface (hooks/animations.ts) ; absent = activées. */
   animations?: boolean;
+  /** Vignettes des jeux Steam au format paysage (lib/cardLayout) ; absent = activé. */
+  steamCardRatio?: boolean;
   sandboxLaunch: boolean;
   startFullscreen: boolean;
   lanSharePort: number;

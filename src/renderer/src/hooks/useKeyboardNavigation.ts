@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { moveFocus } from './useGamepadNavigation';
+import { verticalNeighbor } from '../lib/cardLayout.js';
 
 interface KeyboardNavigationOptions {
   displayedGameIds: string[];
@@ -19,12 +20,19 @@ interface KeyboardNavigationOptions {
   onCarouselNext: () => void;
 }
 
-/** Nombre de colonnes réellement rendues par la grille (auto-fill). */
-function gridColumnCount(): number {
+/**
+ * Jaquette au-dessus (-1) ou en dessous (+1) de `gameId`, d'après la place
+ * réelle des jaquettes : avec des formats mélangés (jeux Steam en paysage),
+ * les colonnes ne s'alignent pas d'une rangée à l'autre.
+ */
+function verticalGameId(gameId: string, direction: -1 | 1): string | null {
   const grid = document.querySelector<HTMLElement>('[data-games-grid]');
-  if (!grid) return 1;
-  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
-  return Math.max(1, columns);
+  if (!grid) return null;
+  const cards = Array.from(grid.querySelectorAll<HTMLElement>('[data-game-id]'));
+  const index = cards.findIndex(card => card.dataset.gameId === gameId);
+  const boxes = cards.map(card => ({ x: card.offsetLeft, y: card.offsetTop, width: card.offsetWidth, height: card.offsetHeight }));
+  const target = verticalNeighbor(boxes, index, direction);
+  return target === null ? null : (cards[target].dataset.gameId ?? null);
 }
 
 /**
@@ -110,21 +118,21 @@ export function useKeyboardNavigation({
         return;
       }
 
-      const deltas: Record<string, () => number> = {
-        ArrowLeft: () => -1,
-        ArrowRight: () => 1,
-        ArrowUp: () => -gridColumnCount(),
-        ArrowDown: () => gridColumnCount()
-      };
-      if (!(e.key in deltas) || displayedGameIds.length === 0) return;
+      const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+      if (!arrows.includes(e.key) || displayedGameIds.length === 0) return;
       e.preventDefault();
 
       const currentIndex = focusedGameId ? displayedGameIds.indexOf(focusedGameId) : -1;
-      if (currentIndex === -1) {
+      if (currentIndex === -1 || !focusedGameId) {
         onFocusGame(displayedGameIds[0]);
         return;
       }
-      const nextIndex = currentIndex + deltas[e.key]();
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const target = verticalGameId(focusedGameId, e.key === 'ArrowUp' ? -1 : 1);
+        if (target && displayedGameIds.includes(target)) onFocusGame(target);
+        return;
+      }
+      const nextIndex = currentIndex + (e.key === 'ArrowLeft' ? -1 : 1);
       if (nextIndex >= 0 && nextIndex < displayedGameIds.length) {
         onFocusGame(displayedGameIds[nextIndex]);
       }

@@ -181,7 +181,7 @@ export default function App() {
   );
   // Jeux arrivés depuis le premier affichage (import, réception) : jaquette mise en avant à son entrée.
   const presentGameIds = useMemo(() => presentGames.map(game => game.id), [presentGames]);
-  const newGameIds = useNewGames(presentGameIds, library.status === 'ok' || library.status === 'empty');
+  const newGameIds = useNewGames(presentGameIds, (library.status === 'ok' || library.status === 'empty') && !library.bulkScan);
   const libraryCircles = useMemo(() => collectLibraryCircles(presentGames), [presentGames]);
   const homeShelves = settings?.homeShelves;
   const shelves = useMemo(
@@ -545,6 +545,7 @@ export default function App() {
                 revealedGames={revealedGames}
                 newGameIds={newGameIds}
                 replayToken={libraryReturns}
+                steamRatio={settings?.steamCardRatio !== false}
                 getWorkImageSrc={library.getWorkImageSrc}
                 onOpenInfo={handleOpenGame}
                 onReveal={handleReveal}
@@ -594,6 +595,7 @@ export default function App() {
           isLibraryEmpty={library.status !== 'loading' && presentGames.length === 0}
           runningGames={library.runningGames}
           blurAdultContent={settings?.blurAdultContent ?? true}
+          steamRatio={settings?.steamCardRatio !== false}
           revealedGames={revealedGames}
           getWorkImageSrc={library.getWorkImageSrc}
           onOpenGame={gameId => handleOpenGameFrom('home', gameId)}
