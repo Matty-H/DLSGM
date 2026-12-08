@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadCache, updateCacheEntry, replaceCacheEntry, deleteCacheEntry } from '../lib/cacheManager.js';
 import { scanGames } from '../lib/gameScanner.js';
+import { isBulkScan } from '../lib/newGames.js';
 import { launchGame as launchGameIpc, chooseGameExecutable } from '../lib/osHandler.js';
 
 export type LibraryStatus = 'loading' | 'no-folder' | 'empty' | 'ok';
@@ -16,6 +17,9 @@ export function useGamesLibrary() {
   const [gameFolders, setGameFolders] = useState<string[]>([]);
   const [status, setStatus] = useState<LibraryStatus>('loading');
   const [runningGames, setRunningGames] = useState<Set<string>>(new Set());
+  // Scan qui récupère beaucoup de fiches (bibliothèque sans cache) : les jeux
+  // s'affichent un par un sans être des arrivées (lib/newGames.ts).
+  const [bulkScan, setBulkScan] = useState(false);
   const scanningRef = useRef(false);
   // Scan demandé pendant un scan (ex: jeu reçu en réseau local) : relancé à
   // la fin du scan en cours au lieu d'être ignoré.
@@ -46,6 +50,7 @@ export function useGamesLibrary() {
             setGameFolders(folders);
             setStatus('ok');
           },
+          onFetchPlanned: gameIds => setBulkScan(isBulkScan(gameIds.length)),
           onEntryChanged: async () => {
             await reloadCache();
           }
@@ -61,6 +66,8 @@ export function useGamesLibrary() {
       } while (rescanPendingRef.current);
     } finally {
       scanningRef.current = false;
+      // Après le dernier rechargement : le contenu final sert de référence à useNewGames.
+      setBulkScan(false);
     }
   }, [reloadCache]);
 
@@ -161,6 +168,7 @@ export function useGamesLibrary() {
     cache,
     gameFolders,
     status,
+    bulkScan,
     runningGames,
     isAnyGameRunning,
     rescan,

@@ -90,12 +90,20 @@ export default function CheatTables({ gameId, autoTable, onAutoTableChange }: Ch
   }, [gameId]);
 
   useEffect(() => {
+    // Réponse arrivée après un changement de jeu : ce serait la liste de l'ancien.
+    let cancelled = false;
     const onFocus = () => {
       setFocusVersion(version => version + 1);
-      window.electronAPI.listCheatTables(gameId).then(setTables).catch(() => undefined);
+      window.electronAPI
+        .listCheatTables(gameId)
+        .then(list => !cancelled && setTables(list))
+        .catch(() => undefined);
     };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+    };
   }, [gameId]);
 
   // Dépend du contenu de la liste (nom + date), pas de son identité : relu quand une table change.
@@ -153,22 +161,22 @@ export default function CheatTables({ gameId, autoTable, onAutoTableChange }: Ch
       )}
       {tables?.map(table => (
         <div key={table.name}>
-        <div className="mb-1 flex items-center gap-2 rounded-sm bg-bg-deep px-2.5 py-1.5">
-          <span className="min-w-0 flex-1 truncate" title={table.name}>
-            {table.name}
-          </span>
-          <label className="flex flex-shrink-0 cursor-pointer items-center gap-1.5 text-text-secondary" title={t('Ouvrir cette table avec Cheat Engine à chaque lancement du jeu')}>
-            <input type="checkbox" checked={autoTable === table.name} onChange={e => onAutoTableChange(e.target.checked ? table.name : '')} />
-            {t('Au lancement')}
-          </label>
-          <button type="button" disabled={found !== true} onClick={() => attempt(() => window.electronAPI.openCheatTable(gameId, table.name))} className="btn btn-ghost flex-shrink-0 px-2 py-1 text-[13px]">
-            {t('Ouvrir')}
-          </button>
-          <button type="button" onClick={() => deleteTable(table.name)} className="btn btn-ghost flex-shrink-0 px-2 py-1 text-[13px]" aria-label={t('Supprimer')} title={t('Supprimer')}>
-            <Trash2 size={14} strokeWidth={2.25} />
-          </button>
-        </div>
-        <TableEntries content={contents[table.name]} />
+          <div className="mb-1 flex items-center gap-2 rounded-sm bg-bg-deep px-2.5 py-1.5">
+            <span className="min-w-0 flex-1 truncate" title={table.name}>
+              {table.name}
+            </span>
+            <label className="flex flex-shrink-0 cursor-pointer items-center gap-1.5 text-text-secondary" title={t('Ouvrir cette table avec Cheat Engine à chaque lancement du jeu')}>
+              <input type="checkbox" checked={autoTable === table.name} onChange={e => onAutoTableChange(e.target.checked ? table.name : '')} />
+              {t('Au lancement')}
+            </label>
+            <button type="button" disabled={found !== true} onClick={() => attempt(() => window.electronAPI.openCheatTable(gameId, table.name))} className="btn btn-ghost flex-shrink-0 px-2 py-1 text-[13px]">
+              {t('Ouvrir')}
+            </button>
+            <button type="button" onClick={() => deleteTable(table.name)} className="btn btn-ghost flex-shrink-0 px-2 py-1 text-[13px]" aria-label={t('Supprimer')} title={t('Supprimer')}>
+              <Trash2 size={14} strokeWidth={2.25} />
+            </button>
+          </div>
+          <TableEntries content={contents[table.name]} />
         </div>
       ))}
       {autoMissing && (

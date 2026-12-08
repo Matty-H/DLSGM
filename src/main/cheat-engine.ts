@@ -6,10 +6,25 @@ import type { Element } from 'domhandler';
 import type { CheatTable, CheatTableContent, CheatTableEntry } from '../shared/ipc-types';
 
 /**
- * Cheat Engine (Windows) : DLSGM ne fait que l'ouvrir avec une table (.CT).
- * Les tables d'un jeu vivent dans `<travaux>/<ID>/cheat-tables/` — hors du
- * dossier du jeu, comme tout le dossier de travaux : jamais envoyées en
- * partage LAN, jamais touchées par les patchs, gardées si le jeu est supprimé.
+ * Cheat Engine (Windows). Les tables (.CT) d'un jeu vivent dans
+ * `<travaux>/<ID>/cheat-tables/` — hors du dossier du jeu, comme tout le
+ * dossier de travaux : jamais envoyées en partage LAN, jamais touchées par
+ * les patchs, gardées si le jeu est supprimé.
+ *
+ * Ce module :
+ *  - trouve l'exécutable de Cheat Engine (dossier choisi, sinon installation
+ *    habituelle) et gère les tables du jeu (liste, import sans écrasement,
+ *    noms validés) ;
+ *  - prépare une *session* : Cheat Engine ne reçoit pas la table elle-même
+ *    mais une copie portant un bloc Lua qui l'attache au processus du jeu et
+ *    réécrit la vraie table, sans ce bloc, à chaque changement et à la
+ *    fermeture (enregistrement automatique) ;
+ *  - garde des copies de secours de chaque table (`.backups/`, les 5
+ *    dernières) et répare une table coupée à partir de la dernière ;
+ *  - lit les entrées d'une table pour la page du jeu (lecture seule, rien
+ *    n'est exécuté).
+ *
+ * Lancer Cheat Engine se fait dans ipc-handlers.ts ; DLSGM ne le ferme jamais.
  */
 
 /** Sous-dossier du dossier de travaux d'un jeu. */
@@ -218,7 +233,7 @@ local function serialize()
     -- Avec le saut de ligne qui suit le bloc, sinon il s'en ajouterait un à chaque ouverture.
     xml = string.sub(xml, 1, from - 1) .. string.gsub(string.sub(xml, last + 1), '^\\r?\\n', '', 1)
   end
-  xml = string.gsub(xml, '%s*<LuaScript>%s*</LuaScript>', '')
+  xml = string.gsub(xml, '%s*<LuaScript[^>]*>%s*</LuaScript>', '')
   return xml
 end
 
@@ -290,7 +305,19 @@ export function stripSessionScript(xml: string): string {
   const from = xml.indexOf(SESSION_BEGIN);
   const to = xml.lastIndexOf(SESSION_END);
   const stripped = from !== -1 && to > from ? xml.slice(0, from) + xml.slice(to + SESSION_END.length).replace(/^\r?\n/, '') : xml;
-  return stripped.replace(/\s*<LuaScript>\s*<\/LuaScript>/, '').replace(/\s*<LuaScript\s*\/>/, '');
+  return stripped.replace(/\s*<LuaScript(?:\s[^>]*)?>\s*<\/LuaScript>/, '').replace(/\s*<LuaScript(?:\s[^>]*)?\/>/, '');
+}
+
+// Balise ouvrante du script Lua, avec ou sans attributs (`<LuaScript Encoding="Ascii85">`), jamais `<LuaScript/>`.
+const LUA_OPEN_TAG = /<LuaScript(?:\s[^>]*)?(?<!\/)>/;
+
+/**
+ * Script Lua encodé (`<LuaScript Encoding="Ascii85">`, écrit par Cheat Engine
+ * quand le script contient des caractères qu'XML n'accepte pas) : son contenu
+ * n'est pas du texte, on ne peut rien y ajouter ni y retrouver nos marqueurs.
+ */
+export function hasEncodedLuaScript(xml: string): boolean {
+  return /<LuaScript\s[^>]*\bEncoding\s*=/i.test(xml);
 }
 
 /** Une table entière : un fichier coupé en pleine écriture n'a pas sa balise de fin. */
@@ -300,14 +327,17 @@ export function isCompleteTable(xml: string): boolean {
 
 /**
  * La table avec le bloc de session en tête de son script Lua (avant celui de
- * l'auteur : une erreur dans le sien n'empêche pas le nôtre).
+ * l'auteur : une erreur dans le sien n'empêche pas le nôtre). Refusé pour un
+ * script encodé (voir `hasEncodedLuaScript`) : ni mélange de texte et de
+ * contenu encodé, ni second élément `<LuaScript>`.
  */
 export function buildSessionTable(xml: string, lua: string): string {
   const clean = stripSessionScript(xml);
+  if (hasEncodedLuaScript(clean)) throw new Error('Script Lua encodé : pas de bloc de session possible.');
   const script = escapeXml(lua);
-  const open = clean.indexOf('<LuaScript>');
-  if (open !== -1) {
-    const at = open + '<LuaScript>'.length;
+  const open = LUA_OPEN_TAG.exec(clean);
+  if (open) {
+    const at = open.index + open[0].length;
     return clean.slice(0, at) + script + clean.slice(at);
   }
   const close = clean.lastIndexOf('</CheatTable>');
@@ -315,12 +345,20 @@ export function buildSessionTable(xml: string, lua: string): string {
   return `${clean.slice(0, close)}  <LuaScript>${script}</LuaScript>\n${clean.slice(close)}`;
 }
 
+// Horodatage d'une copie de secours : `toISOString()` dont `:` et `.` sont remplacés par `-` (voir backupCheatTable).
+const BACKUP_STAMP = '\\d{4,6}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z';
+
+/**
+ * Copies de secours de cette table, de la plus ancienne à la plus récente.
+ * Correspondance exacte `<nom>.<horodatage>.bak` : un simple préfixe prenait
+ * aussi celles d'une autre table au nom plus long (`a.CT` et `a.CT.old.CT`).
+ */
 function listTableBackups(dir: string, name: string): string[] {
-  const prefix = `${name}.`;
+  const pattern = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.${BACKUP_STAMP}\\.bak$`);
   try {
     return fs
       .readdirSync(path.join(dir, TABLE_BACKUPS_DIR))
-      .filter(file => file.startsWith(prefix) && file.endsWith('.bak'))
+      .filter(file => pattern.test(file))
       .sort();
   } catch {
     return [];
@@ -345,6 +383,10 @@ export function backupCheatTable(dir: string, name: string, content: string, now
  * session dans `sessionDir`. Une table coupée (Cheat Engine tué en pleine
  * écriture) est d'abord remplacée par sa dernière copie de secours — l'abîmée
  * est gardée en `.broken`. Renvoie le chemin à donner à Cheat Engine.
+ *
+ * Table dont le script Lua est encodé : pas de session possible (voir
+ * `hasEncodedLuaScript`) — c'est la table elle-même qui est ouverte, après sa
+ * copie de secours, sans attache ni enregistrement automatique.
  */
 export function prepareCheatSession(dir: string, name: string, sessionDir: string, options: Omit<CheatSessionOptions, 'tablePath'>): string {
   const tablePath = path.join(dir, name);
@@ -359,6 +401,7 @@ export function prepareCheatSession(dir: string, name: string, sessionDir: strin
     fs.renameSync(`${tablePath}.tmp`, tablePath);
   }
   backupCheatTable(dir, name, xml);
+  if (hasEncodedLuaScript(stripSessionScript(xml))) return tablePath;
   fs.mkdirSync(sessionDir, { recursive: true });
   const sessionPath = path.join(sessionDir, name);
   fs.writeFileSync(sessionPath, buildSessionTable(xml, sessionScript({ ...options, tablePath })), 'utf8');
@@ -425,6 +468,10 @@ export function listGameProcessInfo(gameDir: string): Promise<GameProcess[]> {
 /** Entrées gardées pour l'affichage : au-delà, la liste est coupée (`total` dit combien il y en a). */
 export const MAX_SHOWN_ENTRIES = 500;
 const MAX_ENTRY_DEPTH = 12;
+// Au-delà, on ne descend plus du tout (les entrées plus profondes ne sont même
+// plus comptées) : une table imbriquée sur des milliers de niveaux bloquerait
+// main ou ferait déborder la pile. Cheat Engine lui-même n'en produit pas.
+export const MAX_PARSE_DEPTH = 64;
 
 /**
  * Entrées d'une table (XML de Cheat Engine), en arbre. Lecture seule et sans
@@ -439,9 +486,15 @@ export function parseCheatTable(xml: string): CheatTableContent | null {
   let total = 0;
   let kept = 0;
   const text = (entry: Element, tag: string) => $(entry).children(tag).first().text().trim();
+  let tooDeep = false;
   const read = (parent: Element, depth: number): CheatTableEntry[] => {
     const entries: CheatTableEntry[] = [];
-    for (const entry of $(parent).children('CheatEntries').children('CheatEntry').toArray()) {
+    const list = $(parent).children('CheatEntries').children('CheatEntry').toArray();
+    if (depth >= MAX_PARSE_DEPTH) {
+      if (list.length > 0) tooDeep = true;
+      return entries;
+    }
+    for (const entry of list) {
       total++;
       const keep = kept < MAX_SHOWN_ENTRIES && depth < MAX_ENTRY_DEPTH;
       if (keep) kept++;
@@ -458,7 +511,7 @@ export function parseCheatTable(xml: string): CheatTableContent | null {
         kind: script ? 'script' : address ? 'value' : 'group',
         children: []
       };
-      // Les sous-entrées sont toujours comptées, même quand l'entrée n'est plus gardée.
+      // Les sous-entrées sont comptées même quand l'entrée n'est plus gardée (jusqu'à MAX_PARSE_DEPTH).
       const children = read(entry, depth + 1);
       if (keep) {
         node.children = children;
@@ -468,7 +521,7 @@ export function parseCheatTable(xml: string): CheatTableContent | null {
     return entries;
   };
   const entries = read(root.get(0)!, 0);
-  return { entries, total, truncated: total > kept, hasLua: root.children('LuaScript').text().trim().length > 0 };
+  return { entries, total, truncated: total > kept || tooDeep, hasLua: root.children('LuaScript').text().trim().length > 0 };
 }
 
 /** Entrées d'une table du dossier, ou null (nom refusé, fichier absent, trop gros ou illisible). */

@@ -63,4 +63,40 @@ describe('scanGames (affichage au fil du scan)', () => {
       'changed RJ000002 images=true'
     ]);
   });
+
+  // Régression : un rappel d'affichage qui échouait (rechargement du cache) arrêtait tout le scan.
+  it("un rappel qui échoue n'arrête pas le scan : les jeux suivants ont quand même leur fiche et leurs images", async () => {
+    const cache: Record<string, Record<string, unknown>> = { RJ000001: { work_name: 'Sans images', imagesComplete: false } };
+    (globalThis as unknown as { window: unknown }).window = {
+      electronAPI: {
+        listGameFolders: vi.fn(async () => ['RJ000001', 'RJ000002', 'RJ000003']),
+        getCache: vi.fn(async () => structuredClone(cache)),
+        fetchGameMetadata: vi.fn(async () => ({ work_name: 'Nouveau' })),
+        replaceCacheEntry: vi.fn(async (gameId: string, data: Record<string, unknown>) => {
+          cache[gameId] = data;
+        }),
+        updateCacheEntry: vi.fn(async (gameId: string, patch: Record<string, unknown>) => {
+          cache[gameId] = { ...cache[gameId], ...patch };
+          return true;
+        }),
+        downloadGameImages: vi.fn(async () => true)
+      }
+    };
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const result = await scanGames({
+        onFetchPlanned: () => {
+          throw new Error('affichage');
+        },
+        onEntryChanged: async () => {
+          throw new Error('rechargement impossible');
+        }
+      });
+      expect(result.status).toBe('ok');
+      expect(Object.keys(cache).sort()).toEqual(['RJ000001', 'RJ000002', 'RJ000003']);
+      expect(Object.values(cache).every(entry => entry.imagesComplete === true)).toBe(true);
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });

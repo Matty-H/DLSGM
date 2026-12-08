@@ -39,6 +39,8 @@ async function runWithConcurrencyLimit<T>(items: T[], limit: number, worker: (it
 export interface ScanCallbacks {
   /** Dossiers de jeux listés, avant tout fetch : de quoi afficher tout de suite ce qui est déjà en cache. */
   onFolders?: (gameFolders: string[]) => void | Promise<void>;
+  /** Jeux sans fiche que ce scan va récupérer, avant le premier fetch (beaucoup : une bibliothèque se construit, voir lib/newGames.ts). */
+  onFetchPlanned?: (gameIds: string[]) => void | Promise<void>;
   /** Une fiche vient de changer dans le cache (métadonnées écrites, images terminées). */
   onEntryChanged?: (gameId: string) => void | Promise<void>;
 }
@@ -77,7 +79,20 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
   // image pour toujours, invisibles à la fois du statut "échec" et de ce filtre.
   const gamesNeedingImages = gameFolders.filter(gameId => cache[gameId] && cache[gameId].imagesComplete !== true);
 
-  const changed = (gameId: string) => callbacks.onEntryChanged?.(gameId);
+  // Un rappel qui échoue (rechargement de l'affichage) ne doit pas arrêter le
+  // scan : les jeux suivants resteraient sans fiche jusqu'au prochain scan.
+  const changed = async (gameId: string) => {
+    try {
+      await callbacks.onEntryChanged?.(gameId);
+    } catch (error) {
+      console.error(`Affichage de ${gameId} non mis à jour :`, error);
+    }
+  };
+  try {
+    await callbacks.onFetchPlanned?.(gamesToFetch);
+  } catch (error) {
+    console.error('Annonce des fiches à récupérer impossible :', error);
+  }
   await runWithConcurrencyLimit(gamesToFetch, FETCH_CONCURRENCY, async gameId => {
     // Deux fois : fiche écrite (le jeu apparaît), puis images téléchargées (sa jaquette aussi).
     await fetchGameMetadata(gameId, () => changed(gameId));

@@ -12,10 +12,12 @@ import {
   defaultCheatTable,
   findCheatEngine,
   freeTableName,
+  hasEncodedLuaScript,
   importCheatTables,
   isCheatTableName,
   isCompleteTable,
   listCheatTables,
+  MAX_PARSE_DEPTH,
   MAX_SHOWN_ENTRIES,
   parseCheatTable,
   parseGameProcesses,
@@ -224,6 +226,55 @@ describe('session Cheat Engine', () => {
     expect(fs.readdirSync(path.join(dir, TABLE_BACKUPS_DIR)).filter(name => name.startsWith('b.CT.')).length).toBe(1);
   });
 
+  // Régression : le filtre par préfixe (`a.CT.`) prenait aussi les copies de `a.CT.old.CT`.
+  it('les copies de secours d’une table au nom plus long ne sont ni restaurées ni purgées à sa place', () => {
+    const dir = path.join(root, 'cheat-tables');
+    const backups = path.join(dir, TABLE_BACKUPS_DIR);
+    const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n));
+    const OTHER = TABLE.replace('<CheatEntries/>', '<CheatEntries><!-- autre table --></CheatEntries>');
+    writeTree(dir, { 'a.CT': TABLE.slice(0, 30), 'a.CT.old.CT': OTHER });
+    backupCheatTable(dir, 'a.CT', TABLE, at(0));
+    // Plus récentes, et triées après celles de `a.CT` (« o » > chiffre).
+    for (let n = 1; n <= 5; n++) backupCheatTable(dir, 'a.CT.old.CT', `${OTHER}<!-- ${n} -->`, at(n));
+
+    // La table coupée revient de SA copie, pas de la plus récente de l'autre.
+    prepareCheatSession(dir, 'a.CT', path.join(root, 's'), { pid: 0, processNames: [] });
+    expect(fs.readFileSync(path.join(dir, 'a.CT'), 'utf8')).toBe(TABLE);
+
+    // Et les copies de `a.CT` ne poussent pas dehors celles de l'autre table.
+    for (let n = 10; n < 20; n++) backupCheatTable(dir, 'a.CT', `v${n}`, at(n));
+    const files = fs.readdirSync(backups);
+    expect(files.filter(name => name.startsWith('a.CT.old.CT.')).length).toBe(5);
+    expect(files.filter(name => /^a\.CT\.\d/.test(name)).length).toBe(5);
+  });
+
+  it('balise <LuaScript> avec attributs : reconnue, pas de second élément', () => {
+    const lua = sessionScript(options);
+    const withAttribute = WITH_LUA.replace('<LuaScript>', '<LuaScript Foo="1">');
+    const session = buildSessionTable(withAttribute, lua);
+    expect(session.match(/<LuaScript[\s>]/g)?.length).toBe(1);
+    expect(session.indexOf('<LuaScript Foo="1">' + SESSION_BEGIN)).toBeGreaterThan(-1);
+    expect(stripSessionScript(session)).toBe(withAttribute);
+    // Élément vidé de notre bloc : retiré, attributs ou non.
+    const empty = TABLE.replace('</CheatTable>', '  <LuaScript Foo="1">\n</LuaScript>\n</CheatTable>');
+    expect(stripSessionScript(empty)).not.toContain('LuaScript');
+  });
+
+  it('script Lua encodé : aucun bloc injecté, la table elle-même est ouverte (après sa copie de secours)', () => {
+    const encoded = TABLE.replace('</CheatTable>', '  <LuaScript Encoding="Ascii85">f]6Xg+Co&amp;*@;0</LuaScript>\n</CheatTable>');
+    expect(hasEncodedLuaScript(encoded)).toBe(true);
+    expect(hasEncodedLuaScript(WITH_LUA)).toBe(false);
+    expect(() => buildSessionTable(encoded, sessionScript(options))).toThrow();
+
+    const dir = path.join(root, 'cheat-tables');
+    const sessions = path.join(root, 'sessions');
+    writeTree(dir, { 'e.CT': encoded });
+    expect(prepareCheatSession(dir, 'e.CT', sessions, { pid: 7, processNames: ['Game.exe'] })).toBe(path.join(dir, 'e.CT'));
+    expect(fs.readFileSync(path.join(dir, 'e.CT'), 'utf8')).toBe(encoded);
+    expect(fs.existsSync(path.join(sessions, 'e.CT'))).toBe(false);
+    expect(fs.readdirSync(path.join(dir, TABLE_BACKUPS_DIR)).length).toBe(1);
+  });
+
   it('defaultCheatTable : la table « au lancement », sinon la plus récente, sinon une table vide créée', async () => {
     const dir = path.join(root, 'cheat-tables');
     expect(await defaultCheatTable(dir, 'RJ01234567', undefined)).toBe('RJ01234567.CT');
@@ -292,6 +343,19 @@ describe('parseCheatTable', () => {
     expect(content.total).toBe(MAX_SHOWN_ENTRIES + 25);
     expect(content.entries.length).toBe(MAX_SHOWN_ENTRIES);
     expect(content.truncated).toBe(true);
+  });
+
+  // Régression : la descente n'avait pas de limite (RangeError sur une table très imbriquée).
+  it('ne descend pas au-delà de MAX_PARSE_DEPTH', () => {
+    const nest = (levels: number) => {
+      const open = '<CheatEntries><CheatEntry><Description>"n"</Description>';
+      return table(open.repeat(levels) + '</CheatEntry></CheatEntries>'.repeat(levels));
+    };
+    const deep = parseCheatTable(nest(20000))!;
+    expect(deep.total).toBe(MAX_PARSE_DEPTH);
+    expect(deep.truncated).toBe(true);
+    // Juste à la limite : tout est compté.
+    expect(parseCheatTable(nest(MAX_PARSE_DEPTH))!.total).toBe(MAX_PARSE_DEPTH);
   });
 
   it('readCheatTable ne lit que les tables du dossier', async () => {

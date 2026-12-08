@@ -7,7 +7,9 @@ TODO
 .DS_Store
 .claude/*
 !.claude/skills/
+!.claude/rules/
 .claude/lan-peer-session.json
 
 FEATURES-PROPOSEES.md
 ignore-stuff/
+brief.md

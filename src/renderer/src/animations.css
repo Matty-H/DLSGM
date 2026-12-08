@@ -1,9 +1,7 @@
 /*
- * Animations de l'interface. Une animation = un bloc numéroté ci-dessous, avec
- * le même identifiant que dans la galerie de validation
- * (components/AnimationGallery, visible en `npm run dev` depuis Paramètres ›
- * Affichage) : en retirer une, c'est supprimer son bloc (et sa classe `anim-*`
- * dans les composants cités).
+ * Animations de l'interface. Une animation = un bloc numéroté ci-dessous :
+ * en retirer une, c'est supprimer son bloc (et sa classe `anim-*` dans les
+ * composants cités).
  *
  * Hors couche Tailwind, donc prioritaire sur les utilitaires. Les animations
  * n'utilisent que `transform` / `opacity` / `box-shadow`, et `backwards`
