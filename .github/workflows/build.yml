@@ -124,3 +124,13 @@ jobs:
             sed "s/<version>/${GITHUB_REF_NAME#v}/g" .github/release-notes.md
           } > notes.md
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+
+      # « 1.8.0 - Steam update » : toutes les versions de la liste, les
+      # anciennes comprises (idempotent). Une version sans release est ignorée.
+      - name: Set release titles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          grep -vE '^\s*(#|$)' .github/release-titles.txt | tr -d '\r' | while read -r version title; do
+            gh release edit "v$version" --repo "$GITHUB_REPOSITORY" --title "$version - $title" < /dev/null || echo "No release for v$version"
+          done
