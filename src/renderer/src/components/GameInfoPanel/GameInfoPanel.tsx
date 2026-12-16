@@ -93,7 +93,12 @@ export default function GameInfoPanel({
   return (
     // data-nav-scope : la manette ne navigue que dans cette page tant qu'elle
     // est ouverte (pas dans la grille cachée dessous).
-    <div key={gameId} data-nav-scope className="anim-page-in absolute inset-0 z-20 overflow-y-auto bg-bg">
+    <div
+      key={gameId}
+      data-nav-scope
+      data-no-archive-drop={isEditing || undefined}
+      className="anim-page-in absolute inset-0 z-20 overflow-y-auto bg-bg"
+    >
       <button
         type="button"
         onClick={onClose}

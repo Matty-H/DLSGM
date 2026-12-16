@@ -4,6 +4,17 @@ import { useCallback, useRef, useState, type DragEvent } from 'react';
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
 /**
+ * Le glisser survole une zone qui gère ses propres dépôts (page d'édition,
+ * marquée `data-no-archive-drop`). L'invite ne doit pas s'y afficher : ses
+ * cibles d'image arrêtent le `drop`, qui ne viendrait jamais la refermer.
+ */
+const isExcluded = (e: DragEvent) => {
+  const node = e.target as Node;
+  const element = node instanceof Element ? node : node.parentElement;
+  return !!element?.closest('[data-no-archive-drop]');
+};
+
+/**
  * Zone de dépôt d'archives : `handlers` se posent sur le conteneur,
  * `dragging` sert à afficher l'invite. `enabled` à false (import en cours)
  * laisse le garde-fou global refuser le dépôt. Les fichiers sont transmis
@@ -17,7 +28,7 @@ export function useArchiveDrop(enabled: boolean, onDrop: (files: File[]) => void
 
   const onDragEnter = useCallback(
     (e: DragEvent) => {
-      if (!enabled || !hasFiles(e)) return;
+      if (!enabled || !hasFiles(e) || isExcluded(e)) return;
       depth.current++;
       setDragging(true);
     },
@@ -30,7 +41,7 @@ export function useArchiveDrop(enabled: boolean, onDrop: (files: File[]) => void
   }, []);
   const onDragOver = useCallback(
     (e: DragEvent) => {
-      if (!enabled || !hasFiles(e)) return;
+      if (!enabled || !hasFiles(e) || isExcluded(e)) return;
       // stopPropagation : sinon useFileDropGuard remet le curseur « interdit ».
       e.preventDefault();
       e.stopPropagation();
@@ -42,7 +53,7 @@ export function useArchiveDrop(enabled: boolean, onDrop: (files: File[]) => void
     (e: DragEvent) => {
       depth.current = 0;
       setDragging(false);
-      if (!enabled || !hasFiles(e)) return;
+      if (!enabled || !hasFiles(e) || isExcluded(e)) return;
       e.preventDefault();
       e.stopPropagation();
       onDrop(Array.from(e.dataTransfer.files));
