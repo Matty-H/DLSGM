@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ARCHIVE_EXTENSIONS, archiveVolumes, firstVolume } from './archive-import';
 import { folderExeNames } from './exe-names';
-import { findSteamGameId } from './folder-rename';
+import { findSteamGameId, hasExecutable, isGameContainer } from './folder-rename';
 import { contentRoot } from './game-compare';
 import { gameIdFromName, parseReleaseName, readInstallInfo, searchNameFromArchive, writeInstallInfo } from './release-names';
 import { isGameId } from '../shared/game-source';
@@ -16,19 +16,32 @@ import { tm } from './i18n';
  * corbeille.
  */
 
+/** Profondeur maximale d'un dossier de rangement sous un dossier de bibliothèque. */
+const MAX_DEPTH = 4;
+
 /**
- * Le dossier à ranger : un dossier de bibliothèque entier, ou un de ses
- * sous-dossiers directs qui n'est ni un jeu ni un dossier technique.
+ * Le dossier à ranger : un dossier de bibliothèque entier, un de ses
+ * sous-dossiers directs, ou plus bas un dossier de rangement. Jamais un jeu ni
+ * l'intérieur d'un jeu : aucun maillon nommé d'après un ID ou technique, et,
+ * sous le premier niveau, aucun exécutable à la racine d'un maillon.
  */
 export function resolveLooseFolder(roots: string[], folderPath: unknown): { dir: string; root: string } {
   const dir = typeof folderPath === 'string' && folderPath ? path.resolve(folderPath) : '';
   const library = roots.find(candidate => dir && path.relative(candidate, dir) === '');
-  const root = library ?? roots.find(candidate => dir && path.relative(candidate, path.dirname(dir)) === '');
-  const name = path.basename(dir);
-  if (!root || (!library && (name.startsWith('.') || isGameId(name))) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-    throw new Error(tm('Dossier introuvable ou déjà renommé.'));
+  if (library) {
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return { dir, root: library };
+  } else {
+    for (const root of dir ? roots : []) {
+      const relative = path.relative(root, dir);
+      const parts = relative.split(path.sep);
+      if (!relative || path.isAbsolute(relative) || parts.length > MAX_DEPTH) continue;
+      if (parts.some(part => part.startsWith('.') || isGameId(part))) continue;
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+      if (parts.length > 1 && parts.some((_, i) => hasExecutable(path.join(root, ...parts.slice(0, i + 1))))) continue;
+      return { dir, root };
+    }
   }
-  return { dir, root };
+  throw new Error(tm('Dossier introuvable ou déjà renommé.'));
 }
 
 /**
@@ -56,7 +69,16 @@ export function listLooseItems(dir: string, excluded: string[] = []): LooseItem[
     if (skipped(full)) continue;
     if (entry.isDirectory()) {
       const gameId = gameIdFromName(entry.name) ?? findSteamGameId(full);
-      items.push({ name: entry.name, kind: 'folder', gameId, searchName: searchNameFromArchive(entry.name) || entry.name, altNames: gameId ? [] : folderExeNames(full) });
+      const container = !gameId && isGameContainer(full);
+      items.push({
+        name: entry.name,
+        kind: 'folder',
+        gameId,
+        searchName: searchNameFromArchive(entry.name) || entry.name,
+        // Les exécutables d'un dossier de rangement sont ceux de plusieurs jeux.
+        altNames: gameId || container ? [] : folderExeNames(full),
+        ...(container && { sortPath: full })
+      });
     } else if (entry.isFile() && isArchiveName(entry.name)) {
       let first = entry.name;
       try {

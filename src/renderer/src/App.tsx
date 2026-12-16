@@ -766,6 +766,7 @@ export default function App() {
           }}
           onRemoved={() => looseSorting.remove(session.path)}
           onActivity={looseSorting.report}
+          onSortFolder={looseSorting.open}
         />
       ))}
 

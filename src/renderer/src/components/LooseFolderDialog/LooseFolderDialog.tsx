@@ -24,6 +24,8 @@ export interface LooseFolderDialogProps {
   /** Le dossier est parti à la corbeille : plus rien à ranger. */
   onRemoved: () => void;
   onActivity: (path: string, activity: LooseActivity) => void;
+  /** Ouvre le rangement d'un dossier de jeux rangé dans celui-ci. */
+  onSortFolder: (folder: { path: string; name: string }, parent: string) => void;
 }
 
 /** Une seule opération lourde à la fois, tous dossiers confondus. */
@@ -39,7 +41,7 @@ const queue = createSerialQueue();
 const archiveMessage = (trashed: boolean | undefined) =>
   trashed === undefined ? '' : trashed ? t('Archive mise à la corbeille.') : t('Archive gardée : la corbeille l’a refusée.');
 
-export default function LooseFolderDialog({ path, name, hidden, blurAdultContent, onClose, onChanged, onRemoved, onActivity }: LooseFolderDialogProps) {
+export default function LooseFolderDialog({ path, name, hidden, blurAdultContent, onClose, onChanged, onRemoved, onActivity, onSortFolder }: LooseFolderDialogProps) {
   // Couverture et vrai titre par ID ; null = introuvable.
   const [previews, setPreviews] = useState<Record<string, GamePreview | null>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
@@ -91,9 +93,12 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     };
   }, [refresh]);
 
+  // Réaffichée : un sous-dossier rangé entre-temps a pu changer la liste.
   useEffect(() => {
-    if (!hidden) dialogRef.current?.focus();
-  }, [hidden]);
+    if (hidden) return;
+    dialogRef.current?.focus();
+    refresh();
+  }, [hidden, refresh]);
 
   // Avancement de l'opération en cours de ce dossier, pour la barre du bas.
   const working = Object.keys(jobs).length > 0;
@@ -104,7 +109,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
 
   const items = listing?.items ?? [];
   const idOf = (item: LooseItem) => chosen[item.name] ?? item.gameId;
-  const unidentified = items.filter(item => !idOf(item) && !candidates[item.name]);
+  const unidentified = items.filter(item => !idOf(item) && !candidates[item.name] && !item.sortPath);
 
   const note = (item: string, text: string) => setNotes(prev => ({ ...prev, [item]: text }));
 
@@ -298,6 +303,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
           <div className="flex gap-2">{button(t('Reprendre'), () => toggleSkip(item.name), 'btn-ghost')}</div>
         ) : (
           <div className="flex flex-wrap gap-2">
+            {item.sortPath && !gameId && button(t('Ranger ce dossier…'), () => onSortFolder({ path: item.sortPath!, name: item.name }, path), 'btn-primary')}
             {gameId && !present && button(t('Importer'), () => runImport(item, gameId, false), 'btn-primary')}
             {gameId && present && item.kind === 'folder' && (
               <>
@@ -313,6 +319,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
           </div>
         )}
 
+        {!isSkipped && item.sortPath && !gameId && <p className="m-0 text-text-secondary">{t('Ce dossier contient plusieurs jeux.')}</p>}
         {!isSkipped && isInstalledSource && (
           <p className="m-0 text-text-secondary">{t('Le jeu installé vient de cette archive : rien à comparer.')}</p>
         )}

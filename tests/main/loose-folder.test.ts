@@ -50,6 +50,27 @@ describe('dossier en vrac', () => {
     expect(parts.map(p => path.basename(p)).sort()).toEqual(['gros.part1.exe', 'gros.part2.rar']);
   });
 
+  it('entre dans un dossier de jeux rangé dans un autre, jamais dans un jeu', () => {
+    writeTree(root, {
+      'lib/Vrac/autres jeux/RJ01234567/index.html': '',
+      'lib/Vrac/autres jeux/Jeu/Game.exe': '',
+      'lib/Vrac/Jeu seul/Game.exe': '',
+      'lib/Vrac/Jeu seul/data/a.zip': '',
+      'lib/RJ07654321/sous/a.zip': ''
+    });
+    const lib = path.join(root, 'lib');
+    const nested = path.join(lib, 'Vrac', 'autres jeux');
+    const items = listLooseItems(path.join(lib, 'Vrac'));
+    expect(items.map(i => [i.name, i.sortPath])).toEqual([
+      ['autres jeux', nested],
+      ['Jeu seul', undefined]
+    ]);
+    expect(resolveLooseFolder([lib], nested)).toEqual({ dir: nested, root: lib });
+    for (const bad of ['Vrac/Jeu seul/data', 'RJ07654321/sous', 'Vrac/autres jeux/RJ01234567']) {
+      expect(() => resolveLooseFolder([lib], path.join(lib, bad))).toThrow();
+    }
+  });
+
   it('refuse un dossier hors bibliothèque, un jeu, ou un élément qui n’est pas listé', () => {
     writeTree(root, { 'lib/RJ01234567/a': '', 'lib/Vrac/notes.txt': '', 'ailleurs/Vrac/a': '' });
     const roots = [path.join(root, 'lib')];

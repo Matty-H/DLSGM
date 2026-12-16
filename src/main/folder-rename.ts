@@ -140,6 +140,19 @@ function looksLikeGame(dir: string, depth = 2): boolean {
   return depth > 1 && entries.some(e => e.isDirectory() && !e.name.startsWith('.') && looksLikeGame(path.join(dir, e.name), depth - 1));
 }
 
+/** Un exécutable directement dans le dossier : c'est un jeu, pas un dossier de rangement. */
+export function hasExecutable(dir: string): boolean {
+  return looksLikeGame(dir, 1);
+}
+
+/**
+ * Dossier de rangement à l'intérieur d'un autre : des archives ou des jeux
+ * dedans, aucun exécutable à sa racine.
+ */
+export function isGameContainer(dir: string): boolean {
+  return !hasExecutable(dir) && holdsSeveralGames(dir);
+}
+
 /** Rien que des archives de jeux à la racine, ou des jeux rangés un niveau plus bas : un dossier en vrac. */
 function holdsSeveralGames(dir: string): boolean {
   let entries: fs.Dirent[];
@@ -149,7 +162,8 @@ function holdsSeveralGames(dir: string): boolean {
     return false;
   }
   if (entries.some(e => e.isFile() && /\.(zip|rar|7z)$|\.part\d+\.exe$/i.test(e.name))) return true;
-  return entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && looksLikeGame(path.join(dir, e.name))).length >= 2;
+  // Un sous-dossier nommé d'après un ID est un jeu, même sans exécutable (jeu HTML).
+  return entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && (isGameId(e.name) || looksLikeGame(path.join(dir, e.name)))).length >= 2;
 }
 
 /**

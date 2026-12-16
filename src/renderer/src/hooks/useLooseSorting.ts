@@ -11,6 +11,8 @@ export interface LooseSession extends LooseActivity {
   name: string;
   /** Travail terminé fenêtre fermée, pas encore revu. */
   finished: boolean;
+  /** Dossier dont on vient : la fermeture y ramène. */
+  parent?: string;
 }
 
 /**
@@ -22,20 +24,21 @@ export function useLooseSorting() {
   const [sessions, setSessions] = useState<LooseSession[]>([]);
   const [openPath, setOpenPath] = useState<string | null>(null);
 
-  const open = useCallback((folder: { path: string; name: string }) => {
+  const open = useCallback((folder: { path: string; name: string }, parent?: string) => {
     setSessions(prev => {
-      const kept = prev.map(s => (s.path === folder.path ? { ...s, finished: false } : s));
+      const kept = prev.map(s => (s.path === folder.path ? { ...s, finished: false, parent: parent ?? s.parent } : s));
       return prev.some(s => s.path === folder.path)
         ? kept
-        : [...kept, { path: folder.path, name: folder.name, busy: false, percent: null, finished: false }];
+        : [...kept, { path: folder.path, name: folder.name, busy: false, percent: null, finished: false, parent }];
     });
     setOpenPath(folder.path);
   }, []);
 
   const close = useCallback(() => {
+    const parent = sessions.find(s => s.path === openPath)?.parent;
     setSessions(prev => prev.filter(s => s.busy || s.path !== openPath));
-    setOpenPath(null);
-  }, [openPath]);
+    setOpenPath(parent && sessions.some(s => s.path === parent) ? parent : null);
+  }, [openPath, sessions]);
 
   const remove = useCallback((path: string) => {
     setSessions(prev => prev.filter(s => s.path !== path));

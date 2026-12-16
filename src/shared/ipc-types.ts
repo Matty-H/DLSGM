@@ -877,6 +877,8 @@ export interface LooseItem {
   searchName: string;
   /** Noms des exécutables, cherchés en plus. */
   altNames?: string[];
+  /** Dossier qui contient lui-même plusieurs jeux : son chemin, pour le ranger à son tour. */
+  sortPath?: string;
 }
 
 export interface LooseFolderListing {
