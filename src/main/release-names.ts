@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { InstallInfo } from '../shared/ipc-types';
+import { isMakerId } from '../shared/game-source';
 
 /**
  * Indices tirés des noms de dossiers et d'archives tels qu'on les trouve en
@@ -19,13 +20,13 @@ const VERSION = /(?:^|[^A-Za-z0-9])v(?:er(?:sion)?)?[\s.]?(\d+(?:[._]\d+)*[a-z]?
 const DLC = /(?:^|[^A-Za-z])dlc(?![A-Za-z])|追加コンテンツ|同梱|込み|全部入り/i;
 
 export function gameIdFromName(name: string): string | null {
-  const match = GAME_ID_IN_TEXT.exec(name);
-  return match ? match[1].toUpperCase() : null;
+  return gameIdsIn(name)[0] ?? null;
 }
 
 /** Tous les IDs distincts d'un texte, dans l'ordre d'apparition. */
 export function gameIdsIn(text: string): string[] {
-  return [...new Set([...text.matchAll(GAME_ID_IN_TEXT_ALL)].map(m => m[1].toUpperCase()))];
+  const ids = [...text.matchAll(GAME_ID_IN_TEXT_ALL)].map(m => m[1].toUpperCase());
+  return [...new Set(ids)].filter(id => !isMakerId(id));
 }
 
 export interface ReleaseName {

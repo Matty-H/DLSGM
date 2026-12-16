@@ -217,6 +217,16 @@ describe('dossiers non identifiés', () => {
     expect(readInstallInfo(path.join(library, 'ST000440'))).toMatchObject({ source: 'Super Game v1.2', version: '1.2' });
   });
 
+  it('reprend un dossier nommé d’après un ID de cercle, avec son ancien nom', () => {
+    mkdir('RG01013168');
+    fs.mkdirSync(path.join(library, 'RG01013168', '.dlsgm'));
+    fs.writeFileSync(path.join(library, 'RG01013168', '.dlsgm', 'install.json'), JSON.stringify({ source: 'Seek In! v1.0.4', version: '1.0.4', dlc: false, date: '2026-12-16T00:00:00.000Z' }));
+    expect(findUnidentifiedFolders(library)).toEqual([{ folder: 'RG01013168', root: library, searchName: 'Seek In!' }]);
+    expect(identifyFolder(library, 'RG01013168', 'RG01013169').error).toBeTruthy();
+    expect(identifyFolder(library, 'RG01013168', 'RJ01310836')).toEqual({ folder: 'RG01013168', gameId: 'RJ01310836' });
+    expect(readInstallInfo(path.join(library, 'RJ01310836'))).toMatchObject({ source: 'Seek In! v1.0.4' });
+  });
+
   it('n’écrase jamais un jeu, et refuse ID ou dossier invalides', () => {
     mkdir('A');
     mkdir('ST000440');

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { AppSettings } from '../shared/ipc-types';
+import { isGameId } from '../shared/game-source';
 
 /**
  * Plusieurs dossiers de bibliothèque : `destinationFolder` (le dossier
@@ -15,7 +16,6 @@ import type { AppSettings } from '../shared/ipc-types';
  * dossier n'est jamais réimporté ni reçu.
  */
 
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 
 const sameOrInside = (parent: string, child: string) => {
   const relative = path.relative(parent, child);
@@ -68,7 +68,7 @@ export function scanLibraryRoots(roots: string[]): LibraryScan {
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || !GAME_ID_REGEX.test(entry.name)) continue;
+      if (!entry.isDirectory() || !isGameId(entry.name)) continue;
       if (!games.has(entry.name)) games.set(entry.name, root);
       seen.set(entry.name, [...(seen.get(entry.name) ?? []), root]);
     }

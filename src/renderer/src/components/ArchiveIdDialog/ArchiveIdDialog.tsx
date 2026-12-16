@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import type { ArchiveIdRequest, SteamSearchResult } from '../../../../shared/ipc-types';
 import { steamAppId } from '../../../../shared/game-source';
-import { parseDlsiteId } from '../../lib/archiveId.js';
+import { isMakerOnly, parseDlsiteId } from '../../lib/archiveId.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
 
@@ -107,17 +107,22 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
         </div>
 
         {store === 'dlsite' ? (
-          <input
-            ref={inputRef}
-            type="text"
-            value={id}
-            onChange={e => setId(e.target.value)}
-            placeholder={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
-            aria-label={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
-            autoComplete="off"
-            spellCheck={false}
-            className="input w-full"
-          />
+          <>
+            <input
+              ref={inputRef}
+              type="text"
+              value={id}
+              onChange={e => setId(e.target.value)}
+              placeholder={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
+              aria-label={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
+              autoComplete="off"
+              spellCheck={false}
+              className="input w-full"
+            />
+            {isMakerOnly(id) && (
+              <p className="m-0 text-[13px] text-danger">{t("C'est l'ID d'un cercle, pas d'un jeu : colle celui de la page du jeu.")}</p>
+            )}
+          </>
         ) : (
           <>
             <div className="flex gap-2">

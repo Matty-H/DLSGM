@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { GameMetadata, WishlistAddResult, WishlistItem } from '../shared/ipc-types';
 import type Store from './store';
+import { isGameId } from '../shared/game-source';
 
 /**
  * Liste de souhaits : des IDs DLsite que l'on n'a pas (encore), avec
@@ -19,7 +20,6 @@ import type Store from './store';
  */
 
 const GAME_ID_IN_TEXT = /[A-Za-z]{2}\d{6,9}/g;
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 // Fetchs DLsite en parallèle lors d'un ajout groupé.
 const FETCH_CONCURRENCY = 3;
 
@@ -48,7 +48,7 @@ export interface WishlistDeps {
 /** IDs DLsite trouvés dans un texte libre (IDs, liens, liste collée), dédoublonnés, dans l'ordre. */
 export function parseGameIds(text: string): string[] {
   const ids = (text.match(GAME_ID_IN_TEXT) ?? []).map(id => id.toUpperCase());
-  return [...new Set(ids)].filter(id => GAME_ID_REGEX.test(id));
+  return [...new Set(ids)].filter(isGameId);
 }
 
 async function runWithConcurrency<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {

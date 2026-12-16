@@ -4,6 +4,7 @@ import { findExe, findMacApp } from './executables';
 import { findMisnamedFolders } from './folder-rename';
 import { readPatches } from './game-tools';
 import { scanLibraryRoots } from './library-folders';
+import { isGameId } from '../shared/game-source';
 import type { GameMetadata, LibraryHealthReport } from '../shared/ipc-types';
 
 /**
@@ -12,7 +13,6 @@ import type { GameMetadata, LibraryHealthReport } from '../shared/ipc-types';
  * (bouton), toujours à la demande de l'utilisateur.
  */
 
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 
 // Marqueur d'une image fournie à la main (voir ipc-handlers.ts) : rien à retélécharger.
 const MANUAL_IMAGE = 'manual';
@@ -142,7 +142,7 @@ export function checkLibraryHealth({ libraryRoots, cache, imgCacheDir, platform 
   }
 
   for (const [gameId, entry] of Object.entries(cache)) {
-    if (!GAME_ID_REGEX.test(gameId) || present.has(gameId)) continue;
+    if (!isGameId(gameId) || present.has(gameId)) continue;
     // Un dossier mal nommé du même ID n'est pas une fiche orpheline : l'assistant de renommage le retrouve.
     if (report.misnamed.some(m => m.gameId === gameId)) continue;
     report.orphans.push({ gameId, name: entry?.work_name || gameId, failed: entry?.fetchFailed === true });

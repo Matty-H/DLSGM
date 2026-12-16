@@ -13,6 +13,19 @@ const STEAM_GAME_ID = /^ST(\d{6,9})$/;
 /** Numéro utilisé par les jeux de test et les émulateurs Steam (« Spacewar ») : n'identifie aucun jeu. */
 const SPACEWAR_APP_ID = 480;
 
+/**
+ * ID d'un créateur DLsite (cercle `RG`, marque `VG`, éditeur `BG`) : la même
+ * forme qu'un ID d'œuvre, mais aucune fiche à récupérer.
+ */
+export function isMakerId(id: string): boolean {
+  return /^(RG|VG|BG)\d{5,9}$/i.test(id);
+}
+
+/** ID d'un jeu (dossier, fiche) : deux lettres et 6 à 9 chiffres, hors ID de créateur. */
+export function isGameId(id: string): boolean {
+  return /^[A-Z]{2}\d{6,9}$/.test(id) && !isMakerId(id);
+}
+
 /** Numéro Steam d'un ID `ST…`, null pour tout autre ID. */
 export function steamAppId(gameId: string): number | null {
   const match = STEAM_GAME_ID.exec(gameId);

@@ -4,6 +4,7 @@ import fs from 'fs';
 import { isPasswordFailure, type SevenZipProgress, type SevenZipRequest, type SevenZipResult } from './archive-7z';
 import { gameIdFromName, gameIdsIn, isAddressOnlyText, isSiteFileName, mergeReleaseNames, passwordsFromArchiveName, passwordsFromFolder, readText, searchNameFromArchive, siteNames, writeInstallInfo } from './release-names';
 import { tm } from './i18n';
+import { isGameId } from '../shared/game-source';
 import { EncryptedZipError, extractZip } from './zip-extract';
 
 export { gameIdFromName } from './release-names';
@@ -39,7 +40,6 @@ export { decodeZipName } from './zip-extract';
  */
 
 const STAGING_DIR = '.dlsgm-import';
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 // Dossiers "enveloppes" (un seul dossier dans un dossier) retirés au plus.
 const MAX_UNWRAP_DEPTH = 3;
 
@@ -370,7 +370,7 @@ export async function importArchive(archivePath: string, destinationFolder: stri
       ?? names.map(gameIdFromName).find(id => id !== null)
       ?? (treeIds.size === 1 ? [...treeIds][0] : null)
       ?? await options.askGameId?.({ file: path.basename(archivePath), searchName: searchNameFromArchive(path.basename(archive)) });
-    if (!gameId || !GAME_ID_REGEX.test(gameId)) {
+    if (!gameId || !isGameId(gameId)) {
       throw new Error(tm("ID DLsite introuvable (ni dans le nom de l'archive, ni dans son contenu) : archive non importée."));
     }
     const target = path.join(destinationFolder, gameId);

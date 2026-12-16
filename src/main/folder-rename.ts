@@ -3,7 +3,7 @@ import path from 'path';
 import { parseReleaseName, readInstallInfo, searchNameFromArchive, writeInstallInfo } from './release-names';
 import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../shared/ipc-types';
 import { tm } from './i18n';
-import { steamGameIdFromAppIdFile } from '../shared/game-source';
+import { isGameId, isMakerId, steamGameIdFromAppIdFile } from '../shared/game-source';
 
 /**
  * Assistant de renommage : les dossiers du dossier de jeux dont le nom
@@ -14,8 +14,6 @@ import { steamGameIdFromAppIdFile } from '../shared/game-source';
  * par-dessus un dossier existant. L'ancien nom (avec version et DLC) est
  * gardé dans `.dlsgm/install.json`.
  */
-
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 
 const STEAM_APPID_FILE = 'steam_appid.txt';
 const STEAM_SEARCH_DEPTH = 3;
@@ -79,11 +77,11 @@ export function findSteamGameId(dir: string): string | null {
 /** `otherIds` : jeux des autres dossiers de bibliothèque (un renommage vers l'un d'eux ferait un doublon). */
 export function findMisnamedFolders(destinationFolder: string, otherIds: Iterable<string> = []): MisnamedFolder[] {
   const entries = fs.readdirSync(destinationFolder, { withFileTypes: true });
-  const existing = new Set([...entries.filter(e => e.isDirectory() && GAME_ID_REGEX.test(e.name)).map(e => e.name), ...otherIds]);
+  const existing = new Set([...entries.filter(e => e.isDirectory() && isGameId(e.name)).map(e => e.name), ...otherIds]);
   const candidates: MisnamedFolder[] = [];
   for (const entry of entries) {
     // Dossiers techniques de DLSGM (.dlsgm-import, .dlsgm-incoming) et cachés : jamais proposés.
-    if (!entry.isDirectory() || entry.name.startsWith('.') || GAME_ID_REGEX.test(entry.name)) continue;
+    if (!entry.isDirectory() || entry.name.startsWith('.') || isGameId(entry.name)) continue;
     const { gameId, version, dlc } = parseReleaseName(entry.name);
     if (gameId) {
       candidates.push({ folder: entry.name, root: destinationFolder, gameId, version, dlc });
@@ -144,16 +142,21 @@ function looksLikeGame(dir: string, depth = 2): boolean {
 /**
  * Dossiers de jeux que rien n'identifie : ni ID dans le nom, ni
  * `steam_appid.txt`. L'utilisateur dit de quel jeu il s'agit (`identifyFolder`).
+ * Un dossier nommé d'après un ID de créateur (`RG…`) en fait partie : le nom
+ * à chercher est alors celui qu'il portait avant (`install.json`).
  */
 export function findUnidentifiedFolders(root: string): UnidentifiedFolder[] {
   return fs
     .readdirSync(root, { withFileTypes: true })
-    .filter(e => e.isDirectory() && !e.name.startsWith('.') && !GAME_ID_REGEX.test(e.name) && !parseReleaseName(e.name).gameId)
+    .filter(e => e.isDirectory() && !e.name.startsWith('.') && !isGameId(e.name) && !parseReleaseName(e.name).gameId)
     .filter(e => {
       const dir = path.join(root, e.name);
       return looksLikeGame(dir) && !findSteamGameId(dir);
     })
-    .map(e => ({ folder: e.name, root, searchName: searchNameFromArchive(e.name) || e.name }))
+    .map(e => {
+      const name = (isMakerId(e.name) && readInstallInfo(path.join(root, e.name))?.source) || e.name;
+      return { folder: e.name, root, searchName: searchNameFromArchive(name) || name };
+    })
     .sort((a, b) => a.folder.localeCompare(b.folder));
 }
 
@@ -163,7 +166,7 @@ export function findUnidentifiedFolders(root: string): UnidentifiedFolder[] {
  * peut être périmée.
  */
 export function identifyFolder(root: string, folder: string, gameId: string, otherIds: Iterable<string> = []): FolderRenameResult {
-  if (!GAME_ID_REGEX.test(gameId) || !findUnidentifiedFolders(root).some(f => f.folder === folder)) {
+  if (!isGameId(gameId) ||!findUnidentifiedFolders(root).some(f => f.folder === folder)) {
     return { folder, error: tm('Dossier introuvable ou déjà renommé.') };
   }
   if (fs.existsSync(path.join(root, gameId)) || [...otherIds].includes(gameId)) {
