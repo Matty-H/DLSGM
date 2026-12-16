@@ -27,7 +27,9 @@ const BLOCKED = [
   'import-game-archives', 'import-dropped-archives', 'retry-archive-import', 'trash-imported-archives',
   'apply-user-patch', 'uninstall-last-patch', 'install-auto-translator', 'set-renpy-debug', 'clear-game-sandbox',
   'restore-save-backup', 'delete-save-backup', 'write-rpgmaker-save', 'extract-rpgmaker-assets',
-  'import-cheat-tables', 'delete-cheat-table', 'delete-capture'
+  'import-cheat-tables', 'delete-cheat-table', 'delete-capture',
+  // Dossiers en vrac.
+  'import-loose-item', 'replace-with-loose-item', 'trash-loose-item', 'trash-loose-folder'
 ];
 
 // Réglages de la copie qui agiraient d'eux-mêmes hors du profil.

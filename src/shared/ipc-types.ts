@@ -835,12 +835,123 @@ export interface ArchiveIdRequest {
   file: string;
   /** Titre probable du jeu, pour la recherche Steam. */
   searchName: string;
+  /** Noms des exécutables, cherchés sur DLsite en plus du titre. */
+  altNames?: string[];
 }
 
 /** Jeu trouvé sur le magasin Steam : `gameId` est son ID DLSGM (`ST…`). */
 export interface SteamSearchResult {
   gameId: string;
   name: string;
+  /** Vignette en `data:` (URL distante côté main avant téléchargement). */
+  cover?: string | null;
+}
+
+/** Jeu trouvé sur DLsite par son nom. */
+export interface DlsiteSearchResult {
+  gameId: string;
+  name: string;
+  circle: string;
+  /** Vignette en `data:` (URL distante côté main avant téléchargement). */
+  cover: string | null;
+  /** Vient d'un rayon adulte : floutée si le réglage le demande. */
+  adult: boolean;
+}
+
+/** Couverture et vrai titre d'un jeu (rangement d'un dossier en vrac). */
+export interface GamePreview {
+  name: string;
+  nameEn: string | null;
+  circle: string | null;
+  cover: string | null;
+  adult: boolean;
+}
+
+/** Sous-dossier ou archive d'un dossier « en vrac » (plusieurs jeux mal rangés). */
+export interface LooseItem {
+  /** Nom dans le dossier (première partie pour une archive multi-volumes). */
+  name: string;
+  kind: 'folder' | 'archive';
+  /** ID lu dans le nom ou le `steam_appid.txt` ; null = à identifier. */
+  gameId: string | null;
+  searchName: string;
+  /** Noms des exécutables, cherchés en plus. */
+  altNames?: string[];
+}
+
+export interface LooseFolderListing {
+  items: LooseItem[];
+  /** IDs déjà présents dans un dossier de bibliothèque. */
+  libraryIds: string[];
+  /** Origine de chaque jeu installé (`install.json`) : reconnaît l'archive dont il vient. */
+  installedFrom: Record<string, string>;
+  /** Le dossier rangé est un dossier de bibliothèque : il ne se supprime pas. */
+  isRoot?: boolean;
+}
+
+/** Dossier de bibliothèque où il reste des jeux à ranger. */
+export interface SortableFolder {
+  path: string;
+  name: string;
+  count: number;
+}
+
+export interface LooseImportResult {
+  error?: string;
+  /** Nom du dossier créé par « Extraire et comparer ». */
+  folder?: string;
+  /** Archive chiffrée qu'aucun mot de passe connu n'ouvre. */
+  needsPassword?: boolean;
+  /** Archive importée mise à la corbeille (false : échec, elle est restée). */
+  archiveTrashed?: boolean;
+}
+
+export interface ExeVersionInfo {
+  product: string | null;
+  description: string | null;
+  company: string | null;
+  fileVersion: string | null;
+  productVersion: string | null;
+}
+
+export interface ExeInfo {
+  path: string;
+  size: number;
+  modified: string;
+  arch: 'x64' | 'x86' | null;
+  info: ExeVersionInfo | null;
+}
+
+export interface GameSide {
+  name: string;
+  version: string | null;
+  files: number;
+  bytes: number;
+  exes: ExeInfo[];
+}
+
+export interface FileList {
+  count: number;
+  sample: string[];
+}
+
+export interface GameComparison {
+  current: GameSide;
+  candidate: GameSide;
+  onlyCurrent: FileList;
+  onlyCandidate: FileList;
+  changed: FileList;
+}
+
+export interface LooseReplaceResult {
+  /** Archive dont venait la nouvelle version : mise à la corbeille (false : échec). */
+  archiveTrashed?: boolean;
+  /** Fichiers de sauvegarde recopiés dans la nouvelle version. */
+  saves: number;
+  /** Patchs de l'ancienne version, à réappliquer. */
+  patches: string[];
+  /** Zip de l'ancienne version, s'il a été demandé. */
+  zip: string | null;
 }
 
 /** Origine des fichiers d'un jeu (`<jeu>/.dlsgm/install.json`) : archive importée ou ancien nom du dossier. */
@@ -874,6 +985,8 @@ export interface UnidentifiedFolder {
   root: string;
   /** Titre à chercher sur Steam, tiré du nom du dossier. */
   searchName: string;
+  /** Noms des exécutables, cherchés sur DLsite en plus du titre. */
+  altNames?: string[];
 }
 
 /** Bilan de santé de la bibliothèque (src/main/library-health.ts) : constats seulement, rien n'est corrigé d'office. */
@@ -1323,6 +1436,27 @@ export interface ElectronAPI {
   /** Ajoute un mot de passe au gestionnaire (sans doublon) ; rend la liste à jour. */
   addArchivePassword(password: string): Promise<string[]>;
   removeArchivePassword(password: string): Promise<string[]>;
+
+  /** Jeux DLsite correspondant à un nom. */
+  searchDlsiteGames(term: string, altNames?: string[]): Promise<DlsiteSearchResult[]>;
+  /** Couverture et titre d'un jeu, présent ou non dans la bibliothèque ; null s'il est introuvable. */
+  previewGame(gameId: string): Promise<GamePreview | null>;
+
+  // Dossier « en vrac » (chemin complet : `root` + `folder` d'un dossier non identifié).
+  listLooseFolder(folderPath: string): Promise<LooseFolderListing>;
+  findSortableFolders(): Promise<SortableFolder[]>;
+  /** Montre dans l'explorateur le dossier à ranger, ou l'un de ses éléments. */
+  revealLooseItem(folderPath: string, name?: string): Promise<void>;
+  /** Range l'élément dans la bibliothèque ; `extract` : archive extraite dans le dossier en vrac (pour la comparer). */
+  importLooseItem(folderPath: string, name: string, gameId: string, options?: { extract?: boolean; password?: string }): Promise<LooseImportResult>;
+  /** Compare le dossier de l'élément avec le jeu en place. */
+  compareLooseItem(folderPath: string, name: string, gameId: string): Promise<GameComparison>;
+  replaceWithLooseItem(folderPath: string, name: string, gameId: string, zipOld: boolean): Promise<LooseReplaceResult>;
+  /** Élément à la corbeille. */
+  trashLooseItem(folderPath: string, name: string): Promise<void>;
+  /** Dossier à la corbeille, seulement s'il ne reste ni sous-dossier ni archive. */
+  trashLooseFolder(folderPath: string): Promise<void>;
+  onLooseFolderProgress(callback: (percent: number) => void): () => void;
 
   /** Dossiers qui contiennent un ID DLsite sans être nommés exactement d'après lui. */
   findMisnamedFolders(): Promise<MisnamedFolder[]>;

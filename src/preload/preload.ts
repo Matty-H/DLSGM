@@ -31,7 +31,22 @@ const electronAPI: ElectronAPI = {
   getGameLocation: (gameId) => ipcRenderer.invoke('get-game-location', gameId),
   moveGameToFolder: (gameId, root) => ipcRenderer.invoke('move-game-to-folder', gameId, root),
   detectGamePlatforms: (gameIds) => ipcRenderer.invoke('detect-game-platforms', gameIds),
-  detectGameContent: (gameIds) => ipcRenderer.invoke('detect-game-content', gameIds),
+  searchDlsiteGames: (term, altNames) => ipcRenderer.invoke('search-dlsite-games', term, altNames),
+  previewGame: gameId => ipcRenderer.invoke('preview-game', gameId),
+  findSortableFolders: () => ipcRenderer.invoke('find-sortable-folders'),
+  revealLooseItem: (folderPath, name) => ipcRenderer.invoke('reveal-loose-item', folderPath, name),
+  listLooseFolder: folderPath => ipcRenderer.invoke('list-loose-folder', folderPath),
+  importLooseItem: (folderPath, name, gameId, options) => ipcRenderer.invoke('import-loose-item', folderPath, name, gameId, options),
+  compareLooseItem: (folderPath, name, gameId) => ipcRenderer.invoke('compare-loose-item', folderPath, name, gameId),
+  replaceWithLooseItem: (folderPath, name, gameId, zipOld) => ipcRenderer.invoke('replace-with-loose-item', folderPath, name, gameId, zipOld),
+  trashLooseItem: (folderPath, name) => ipcRenderer.invoke('trash-loose-item', folderPath, name),
+  trashLooseFolder: folderPath => ipcRenderer.invoke('trash-loose-folder', folderPath),
+  onLooseFolderProgress: callback => {
+    const listener = (_event: unknown, percent: number) => callback(percent);
+    ipcRenderer.on('loose-folder-progress', listener);
+    return () => ipcRenderer.removeListener('loose-folder-progress', listener);
+  },
+  detectGameContent:(gameIds) => ipcRenderer.invoke('detect-game-content', gameIds),
   chooseSuperPanicTarget:() => ipcRenderer.invoke('choose-super-panic-target'),
   planLibraryMove: (target) => ipcRenderer.invoke('plan-library-move', target),
   moveLibrary: (target) => ipcRenderer.invoke('move-library', target),

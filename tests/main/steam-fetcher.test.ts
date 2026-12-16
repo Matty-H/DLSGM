@@ -191,6 +191,11 @@ describe('searchSteamGames', () => {
     expect(netFetch.mock.calls[0][0]).toContain('term=Mon%20jeu%20%26%20co&l=english');
   });
 
+  it('garde la vignette du magasin', async () => {
+    netFetch.mockResolvedValue(json({ items: [{ type: 'app', id: 4327690, name: 'Jeu', tiny_image: 'https://shared.akamai.steamstatic.com/a.jpg' }] }));
+    expect((await searchSteamGames('jeu'))[0].cover).toBe('https://shared.akamai.steamstatic.com/a.jpg');
+  });
+
   it("une adresse de page Steam désigne directement son jeu", async () => {
     netFetch.mockResolvedValue(json({ '440': { success: true, data: { name: 'Team Fortress 2' } } }));
     expect(await searchSteamGames('https://store.steampowered.com/app/440/Team_Fortress_2/')).toEqual([{ gameId: 'ST000440', name: 'Team Fortress 2' }]);

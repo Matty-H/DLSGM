@@ -121,6 +121,13 @@ export const vpnOnFailure = (): boolean => mode === 'failure' && vpnConfigured;
 
 export const vpnMode = (): VpnMode => mode;
 
+/**
+ * Par le VPN dès qu'un service est réglé, quel que soit le mode : pour ce qui
+ * identifie un jeu. En direct, une œuvre réservée au Japon paraît ne pas
+ * exister ; mieux vaut l'erreur d'un VPN en panne qu'une réponse fausse.
+ */
+export const throughConfiguredVpn = <T>(run: () => Promise<T>): Promise<T> => (vpnConfigured ? throughVpn(run) : run());
+
 /** En mode « échec », refait par le VPN ce qui a échoué en direct. */
 export async function withVpnFallback<T>(run: () => Promise<T>): Promise<T> {
   try {

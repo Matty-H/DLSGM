@@ -60,7 +60,7 @@ export default function AdvancedFilterPanel({
                   type="button"
                   aria-pressed={selected}
                   onClick={() => onToggleContent(kind)}
-                  className={`btn py-1 text-[12px] ${selected ? 'btn-primary' : ''}`}
+                  className={`tag cursor-pointer border-0 ${selected ? 'tag-accent' : ''}`}
                 >
                   {tr(CONTENT_LABELS[kind])} <span className="opacity-70">{count}</span>
                 </button>

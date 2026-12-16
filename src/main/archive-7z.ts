@@ -98,6 +98,36 @@ export async function run7z({ archive, destination, password, totalBytes }: Seve
   return { code, errors: errors.filter(l => l.trim()).slice(-20), ...(crashed ? { crashed } : {}) };
 }
 
+/** Compression d'un dossier en .zip (copie de secours d'un jeu avant remplacement). */
+export interface SevenZipZipRequest {
+  zipSource: string;
+  /** Fichier à créer (absent au départ). */
+  zipTarget: string;
+}
+
+/** Même moteur que l'extraction. `-mcu=on` : noms en UTF-8 (jeux japonais) ; `-mx=1` : rapide, les jeux se compressent mal. */
+export async function zip7z({ zipSource, zipTarget }: SevenZipZipRequest): Promise<SevenZipResult> {
+  const errors: string[] = [];
+  let code = 2;
+  let crashed = false;
+  try {
+    const sevenZip = await SevenZip({
+      print: () => undefined,
+      printErr: (line: string) => errors.push(line)
+    });
+    sevenZip.FS.mkdir('/in');
+    sevenZip.FS.mount(sevenZip.NODEFS, { root: zipSource }, '/in');
+    sevenZip.FS.mkdir('/out');
+    sevenZip.FS.mount(sevenZip.NODEFS, { root: path.dirname(zipTarget) }, '/out');
+    sevenZip.FS.chdir('/in');
+    code = (sevenZip.callMain(['a', '-tzip', '-mx=1', '-mcu=on', `/out/${path.basename(zipTarget)}`, '*', '-bb0']) as unknown as number) ?? 0;
+  } catch (error) {
+    crashed = true;
+    if (error instanceof Error) errors.push(error.message);
+  }
+  return { code, errors: errors.filter(l => l.trim()).slice(-20), ...(crashed ? { crashed } : {}) };
+}
+
 /** Échec peut-être dû au mot de passe (absent ou faux) : à réessayer avec un autre. */
 export function isPasswordFailure({ code, errors, crashed }: SevenZipResult): boolean {
   return code >= 2 && (crashed === true || /wrong password|encrypted/i.test(errors.join(' ')));

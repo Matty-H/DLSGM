@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
-import type { ArchiveIdRequest, SteamSearchResult } from '../../../../shared/ipc-types';
+import type { ArchiveIdRequest, DlsiteSearchResult, SteamSearchResult } from '../../../../shared/ipc-types';
+import CoverThumb from './CoverThumb';
+import DlsiteResults from './DlsiteResults';
 import { steamAppId } from '../../../../shared/game-source';
 import { isMakerOnly, parseDlsiteId } from '../../lib/archiveId.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
 
 export interface ArchiveIdDialogProps {
-  request: Pick<ArchiveIdRequest, 'file' | 'searchName'>;
+  request: Pick<ArchiveIdRequest, 'file' | 'searchName' | 'altNames'>;
   /** ID choisi (`RJ…` ou `ST…`), ou null pour abandonner. */
   onAnswer: (gameId: string | null) => void;
   /** Dossier déjà dans la bibliothèque à identifier (au lieu d'une archive à importer). */
   folder?: boolean;
+  /** Élément d'un dossier en vrac à identifier : le choix ne renomme ni n'importe rien. */
+  pick?: boolean;
+  /** Le dossier contient plusieurs jeux : ouvre leur rangement. */
+  onSeveralGames?: () => void;
+  blurAdultContent?: boolean;
 }
 
 /**
@@ -22,9 +29,11 @@ export interface ArchiveIdDialogProps {
  * identifier un dossier que rien ne nomme (`folder`, voir FolderRenameAssistant).
  * Fenêtre `data-nav-scope`/`data-nav-popup` : la manette y reste et B la ferme.
  */
-export default function ArchiveIdDialog({ request, onAnswer, folder = false }: ArchiveIdDialogProps) {
+export default function ArchiveIdDialog({ request, onAnswer, folder = false, pick = false, onSeveralGames, blurAdultContent = true }: ArchiveIdDialogProps) {
   const [store, setStore] = useState<'dlsite' | 'steam'>(folder ? 'steam' : 'dlsite');
-  const [id, setId] = useState('');
+  // Champ DLsite : un ID, une adresse de page, ou un nom à chercher.
+  const [id, setId] = useState(request.searchName);
+  const [dlsiteResults, setDlsiteResults] = useState<DlsiteSearchResult[] | null>(null);
   const [name, setName] = useState(request.searchName);
   const [results, setResults] = useState<SteamSearchResult[] | null>(null);
   const [searching, setSearching] = useState(false);
@@ -51,8 +60,26 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
     }
   };
 
+  const searchDlsite = async (term: string) => {
+    if (!term.trim()) return;
+    const current = ++searchRef.current;
+    setSearching(true);
+    setError('');
+    setDlsiteResults(null);
+    try {
+      // Les noms des exécutables accompagnent le terme proposé, pas un terme retapé.
+      const found = await window.electronAPI.searchDlsiteGames(term, term === request.searchName ? request.altNames : undefined);
+      if (current === searchRef.current) setDlsiteResults(found);
+    } catch (cause) {
+      if (current === searchRef.current) setError(ipcErrorMessage(cause));
+    } finally {
+      if (current === searchRef.current) setSearching(false);
+    }
+  };
+
   useEffect(() => {
     inputRef.current?.focus();
+    inputRef.current?.select();
     // Le titre tiré du nom de l'archive suffit souvent : cherché d'emblée.
     if (store === 'steam' && results === null && !searching) search(name);
   }, [store]);
@@ -77,6 +104,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
           e.preventDefault();
           if (store === 'steam') search(name);
           else if (dlsiteId) onAnswer(dlsiteId);
+          else if (!isMakerOnly(id)) searchDlsite(id);
         }}
         className="panel flex max-h-full w-[560px] max-w-full flex-col gap-3 p-5"
       >
@@ -88,9 +116,17 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
         </div>
 
         <p className="m-0 break-all text-[14px] font-semibold">{request.file}</p>
-        <p className="m-0 text-[13px] text-text-secondary">{folder
-            ? t("Ce dossier sera renommé d'après l'ID du jeu (« ST » + numéro pour Steam), et sa fiche récupérée. D'où vient ce jeu ?")
-            : t("Aucun ID DLsite dans le nom de l'archive ni dans son contenu. D'où vient ce jeu ?")}</p>
+        <p className="m-0 text-[13px] text-text-secondary">{pick
+            ? t("D'où vient ce jeu ?")
+            : folder
+              ? t("Ce dossier sera renommé d'après l'ID du jeu (« ST » + numéro pour Steam), et sa fiche récupérée. D'où vient ce jeu ?")
+              : t("Aucun ID DLsite dans le nom de l'archive ni dans son contenu. D'où vient ce jeu ?")}</p>
+
+        {onSeveralGames && (
+          <button type="button" onClick={onSeveralGames} className="btn justify-center">
+            {t('Ce dossier contient plusieurs jeux…')}
+          </button>
+        )}
 
         <div className="flex gap-2">
           {(['dlsite', 'steam'] as const).map(value => (
@@ -108,19 +144,35 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
 
         {store === 'dlsite' ? (
           <>
-            <input
-              ref={inputRef}
-              type="text"
-              value={id}
-              onChange={e => setId(e.target.value)}
-              placeholder={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
-              aria-label={t('ID ou adresse de la page DLsite (ex : RJ01234567)')}
-              autoComplete="off"
-              spellCheck={false}
-              className="input w-full"
-            />
+            <div className="flex gap-2">
+              <input
+                ref={inputRef}
+                type="text"
+                value={id}
+                onChange={e => setId(e.target.value)}
+                placeholder={t('Nom du jeu, ID ou adresse de sa page DLsite')}
+                aria-label={t('Nom du jeu, ID ou adresse de sa page DLsite')}
+                autoComplete="off"
+                spellCheck={false}
+                className="input min-w-0 flex-1"
+              />
+              {!dlsiteId && (
+                <button type="submit" disabled={searching || !id.trim() || isMakerOnly(id)} className="btn">
+                  <Search size={15} strokeWidth={2.25} />
+                  {t('Chercher')}
+                </button>
+              )}
+            </div>
             {isMakerOnly(id) && (
               <p className="m-0 text-[13px] text-danger">{t("C'est l'ID d'un cercle, pas d'un jeu : colle celui de la page du jeu.")}</p>
+            )}
+            {searching && <p className="m-0 text-[13px] text-text-secondary">{t('Recherche…')}</p>}
+            {error && <p className="m-0 text-[13px] text-danger">{error}</p>}
+            {dlsiteResults?.length === 0 && (
+              <p className="m-0 text-[13px] text-text-secondary">{t("Aucun jeu trouvé : essaie un nom plus court ou le titre japonais, ou colle l'adresse de sa page.")}</p>
+            )}
+            {dlsiteResults && dlsiteResults.length > 0 && (
+              <DlsiteResults results={dlsiteResults} blurAdultContent={blurAdultContent} onChoose={result => onAnswer(result.gameId)} />
             )}
           </>
         ) : (
@@ -150,8 +202,10 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
             {results && results.length > 0 && (
               <ul className="m-0 flex min-h-0 max-h-[240px] list-none flex-col gap-1.5 overflow-y-auto p-0">
                 {results.map(result => (
-                  <li key={result.gameId}>
-                    <button type="button" onClick={() => onAnswer(result.gameId)} className="btn w-full justify-between gap-3 whitespace-normal text-left">
+                  <li key={result.gameId} className="flex items-center gap-1.5">
+                    {/* Steam ne dit pas ici si le jeu est adulte : flouté comme les autres si le réglage le demande. */}
+                    <CoverThumb src={result.cover} blur={blurAdultContent} />
+                    <button type="button" onClick={() => onAnswer(result.gameId)} className="btn min-w-0 flex-1 justify-between gap-3 whitespace-normal text-left">
                       <span className="min-w-0">{result.name}</span>
                       <span className="flex-shrink-0 font-mono text-[12px] opacity-70">{steamAppId(result.gameId)}</span>
                     </button>
@@ -164,11 +218,11 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false }: A
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={() => onAnswer(null)} className="btn btn-ghost">
-            {folder ? t('Annuler') : t('Ne pas importer')}
+            {folder || pick ? t('Annuler') : t('Ne pas importer')}
           </button>
-          {store === 'dlsite' && (
-            <button type="submit" disabled={!dlsiteId} className="btn btn-primary">
-              {folder ? t('Renommer') : t('Importer')}
+          {store === 'dlsite' && dlsiteId && (
+            <button type="submit" className="btn btn-primary">
+              {pick ? t('Choisir') : folder ? t('Renommer') : t('Importer')}
             </button>
           )}
         </div>

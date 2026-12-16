@@ -1,8 +1,9 @@
 import { utilityProcess } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { isPasswordFailure, type SevenZipProgress, type SevenZipRequest, type SevenZipResult } from './archive-7z';
+import { isPasswordFailure, type SevenZipProgress, type SevenZipRequest, type SevenZipResult, type SevenZipZipRequest } from './archive-7z';
 import { gameIdFromName, gameIdsIn, isAddressOnlyText, isSiteFileName, mergeReleaseNames, passwordsFromArchiveName, passwordsFromFolder, readText, searchNameFromArchive, siteNames, writeInstallInfo } from './release-names';
+import { folderExeNames } from './exe-names';
 import { tm } from './i18n';
 import { isGameId } from '../shared/game-source';
 import { EncryptedZipError, extractZip } from './zip-extract';
@@ -121,7 +122,7 @@ export function selectArchives(paths: unknown[]): { archives: string[]; rejected
 // --- 7-Zip (WASM) -----------------------------------------------------------
 
 /** Extraction 7-Zip/WASM dans un processus utilitaire (voir archive-7z-worker.ts). */
-export function extractWith7z(request: SevenZipRequest, onProgress?: (fraction: number) => void): Promise<SevenZipResult> {
+export function extractWith7z(request: SevenZipRequest | SevenZipZipRequest, onProgress?: (fraction: number) => void): Promise<SevenZipResult> {
   return new Promise((resolve, reject) => {
     const child = utilityProcess.fork(path.join(__dirname, 'archive-7z-worker.js'), [], { serviceName: 'DLSGM extraction' });
     let answered = false;
@@ -317,8 +318,12 @@ export interface ImportOptions {
    * extraite en attendant sa réponse. null = abandon (rien n'est importé).
    * `searchName` : titre probable du jeu, d'après le nom de l'archive.
    */
-  askGameId?: (request: { file: string; searchName: string }) => Promise<string | null>;
+  askGameId?: (request: { file: string; searchName: string; altNames?: string[] }) => Promise<string | null>;
+  /** Jeu déjà identifié par l'utilisateur (dossier en vrac) : prime sur les noms. */
+  gameId?: string;
 }
+
+const idRequest = (file: string, searchName: string, altNames: string[]) => ({ file, searchName, ...(altNames.length > 0 && { altNames }) });
 
 /**
  * Extrait `archivePath` et le range dans `<destinationFolder>/<ID>/`. L'ID
@@ -329,7 +334,7 @@ export async function importArchive(archivePath: string, destinationFolder: stri
   if (!destinationFolder || !fs.existsSync(destinationFolder)) throw new Error(tm('Dossier de jeux non configuré ou introuvable.'));
   const extract7z = options.extract7z ?? extractWith7z;
   const archive = firstVolume(archivePath);
-  const idFromArchive = gameIdFromName(path.basename(archive));
+  const idFromArchive = options.gameId ?? gameIdFromName(path.basename(archive));
   if (idFromArchive && (fs.existsSync(path.join(destinationFolder, idFromArchive)) || options.isInLibrary?.(idFromArchive))) {
     throw new Error(tm("{id} est déjà dans la bibliothèque : rien n'a été extrait.", { id: idFromArchive }));
   }
@@ -369,7 +374,7 @@ export async function importArchive(archivePath: string, destinationFolder: stri
     const gameId = idFromArchive
       ?? names.map(gameIdFromName).find(id => id !== null)
       ?? (treeIds.size === 1 ? [...treeIds][0] : null)
-      ?? await options.askGameId?.({ file: path.basename(archivePath), searchName: searchNameFromArchive(path.basename(archive)) });
+      ?? await options.askGameId?.(idRequest(path.basename(archivePath), searchNameFromArchive(path.basename(archive)), folderExeNames(root)));
     if (!gameId || !isGameId(gameId)) {
       throw new Error(tm("ID DLsite introuvable (ni dans le nom de l'archive, ni dans son contenu) : archive non importée."));
     }

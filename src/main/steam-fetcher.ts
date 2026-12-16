@@ -237,18 +237,18 @@ export async function searchSteamGames(term: string): Promise<SteamSearchResult[
     const gameId = steamGameId(Number(url[1]));
     if (!gameId) return [];
     const data = await fetchAppData(Number(url[1]), 'english');
-    return [{ gameId, name: data.name ? plainText(data.name) : gameId }];
+    return [{ gameId, name: data.name ? plainText(data.name) : gameId, ...(data.header_image && { cover: data.header_image }) }];
   }
 
   // Titre japonais : cherché et affiché en japonais, sinon en anglais.
   const language = /[぀-ヿ㐀-鿿]/.test(query) ? 'l=japanese&cc=JP' : 'l=english&cc=US';
   const response = await steamFetch(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(query)}&${language}`);
   if (!response.ok) throw new Error(tm('Échec de la recherche Steam (HTTP {status}).', { status: response.status }));
-  const body = await response.json() as { items?: { type?: string; id?: number; name?: string }[] } | null;
+  const body = await response.json() as { items?: { type?: string; id?: number; name?: string; tiny_image?: string }[] } | null;
   const results: SteamSearchResult[] = [];
   for (const item of body?.items ?? []) {
     const gameId = item.type === 'app' ? steamGameId(Number(item.id)) : null;
-    if (gameId && item.name) results.push({ gameId, name: item.name });
+    if (gameId && item.name) results.push({ gameId, name: item.name, ...(item.tiny_image && { cover: item.tiny_image }) });
   }
   return results.slice(0, MAX_SEARCH_RESULTS);
 }

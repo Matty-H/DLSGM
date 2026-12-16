@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../../../shared/ipc-types';
+import type { FolderRenameResult, MisnamedFolder, SortableFolder, UnidentifiedFolder } from '../../../shared/ipc-types';
 import { ipcErrorMessage } from '../lib/gameTools.js';
 import { t } from '../lib/i18n.js';
 import { misnamedPath } from '../lib/libraryFolders.js';
@@ -19,7 +19,10 @@ export function useFolderRename(scanKey: string, onRenamed: () => void) {
 
   const [unidentified, setUnidentified] = useState<UnidentifiedFolder[]>([]);
 
+  const [sortable, setSortable] = useState<SortableFolder[]>([]);
+
   const refresh = useCallback(() => {
+    window.electronAPI.findSortableFolders().then(setSortable).catch(() => setSortable([]));
     window.electronAPI.findUnidentifiedFolders().then(setUnidentified).catch(() => setUnidentified([]));
     window.electronAPI.findMisnamedFolders().then(setFolders).catch(() => setFolders([]));
   }, []);
@@ -58,7 +61,9 @@ export function useFolderRename(scanKey: string, onRenamed: () => void) {
   return {
     folders: dismissed ? [] : folders,
     unidentified: dismissed ? [] : unidentified,
+    sortable: dismissed ? [] : sortable,
     identify,
+    refresh,
     busy,
     results,
     rename,

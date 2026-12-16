@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() }
 }));
 
-import { appFetch, applyNetwork, blockNetwork, throughVpn, vpnOnFailure, withVpnFallback } from '../../src/main/dlsite-net';
+import { appFetch, applyNetwork, blockNetwork, throughConfiguredVpn, throughVpn,vpnOnFailure, withVpnFallback } from '../../src/main/dlsite-net';
 import { resolveVpnMode } from '../../src/shared/vpn';
 
 const PROXY = 'https://jp.example:443';
@@ -64,6 +64,18 @@ describe('applyNetwork', () => {
   it('bloque tout avant que les réglages soient connus', async () => {
     await blockNetwork();
     expect([rules('default'), rules('electron-updater'), rules('dlsgm-vpn')]).toEqual([BLOCKED, BLOCKED, BLOCKED]);
+  });
+
+  it.each(['off', 'failure', 'killswitch'] as const)('identifie un jeu par le VPN dès qu’un service est réglé (%s)', async mode => {
+    await applyNetwork(mode, PROXY);
+    await throughConfiguredVpn(() => appFetch('https://search'));
+    expect(sessions.get('dlsgm-vpn')!.calls).toEqual(['https://search']);
+  });
+
+  it('identifie en direct sans service réglé', async () => {
+    await applyNetwork('off', '');
+    await throughConfiguredVpn(() => appFetch('https://search'));
+    expect(sessions.get('default')!.calls).toEqual(['https://search']);
   });
 
   it('ne reprend par le VPN qu’en mode « échec »', async () => {

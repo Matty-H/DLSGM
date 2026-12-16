@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, FolderPen, TriangleAlert, X } from 'lucide-react';
-import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../../../../shared/ipc-types';
+import type { FolderRenameResult, MisnamedFolder, SortableFolder, UnidentifiedFolder } from '../../../../shared/ipc-types';
 import { releaseLabel } from '../../lib/releaseInfo.js';
 import { isAllSteam, misnamedPath } from '../../lib/libraryFolders.js';
 import { t } from '../../lib/i18n.js';
@@ -13,9 +13,14 @@ export interface FolderRenameAssistantProps {
   onRename: (folders: string[]) => void;
   /** Dossiers de jeux que rien n'identifie. */
   unidentified: UnidentifiedFolder[];
+  /** Dossiers de bibliothèque où il reste des jeux à ranger. */
+  sortable: SortableFolder[];
   onIdentify: (folder: UnidentifiedFolder, gameId: string) => void;
   onDismiss: () => void;
   onDismissResults: () => void;
+  /** Ouvre le rangement d'un dossier qui contient plusieurs jeux. */
+  onSortFolder: (folder: { path: string; name: string }) => void;
+  blurAdultContent: boolean;
 }
 
 const conflictLabel = (conflict: NonNullable<MisnamedFolder['conflict']>) =>
@@ -38,7 +43,7 @@ function renameHeader(folders: MisnamedFolder[]): string {
  * nommés exactement d'après lui, cochés par défaut (sauf conflit), renommés
  * en un clic. Les conflits sont montrés mais jamais renommés.
  */
-export default function FolderRenameAssistant({ folders, results, busy, onRename, unidentified, onIdentify, onDismiss, onDismissResults }: FolderRenameAssistantProps) {
+export default function FolderRenameAssistant({ folders, results, busy, onRename, unidentified, onIdentify, onDismiss, onDismissResults, onSortFolder, blurAdultContent, sortable }: FolderRenameAssistantProps) {
   // Liste repliée : des dossiers qui ne sont pas des jeux peuvent y rester.
   const [showUnidentified, setShowUnidentified] = useState(false);
   const [identifying, setIdentifying] = useState<UnidentifiedFolder | null>(null);
@@ -50,7 +55,7 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
     setSelected(new Set(folders.filter(f => !f.conflict).map(misnamedPath)));
   }, [folders]);
 
-  if (folders.length === 0 && unidentified.length === 0 && !results) return null;
+  if (folders.length === 0 && unidentified.length === 0 && sortable.length === 0 && !results) return null;
 
   const toggle = (folder: string) =>
     setSelected(prev => {
@@ -120,6 +125,22 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
               <button type="button" disabled={busy} onClick={() => setIdentifying(item)} className="btn flex-shrink-0 py-1 text-[12px]">
                 {t('Identifier…')}
               </button>
+              <button type="button" onClick={() => window.electronAPI.revealLooseItem(misnamedPath(item)).catch(console.error)} className="btn btn-ghost flex-shrink-0 py-1 text-[12px]">
+                {t('Ouvrir le dossier')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {sortable.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 pl-7">
+          {sortable.map(folder => (
+            <li key={folder.path} className="flex items-center gap-3">
+              <span className="min-w-0 truncate" title={folder.path}>{t('{folder} : éléments à ranger : {n}', { folder: folder.path, n: folder.count })}</span>
+              <button type="button" disabled={busy} onClick={() => onSortFolder(folder)} className="btn flex-shrink-0 py-1 text-[12px]">
+                {t('Ranger ce dossier…')}
+              </button>
             </li>
           ))}
         </ul>
@@ -128,10 +149,15 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
       {identifying && (
         <ArchiveIdDialog
           folder
-          request={{ file: identifying.folder, searchName: identifying.searchName }}
+          blurAdultContent={blurAdultContent}
+          request={{ file: identifying.folder, searchName: identifying.searchName, altNames: identifying.altNames }}
           onAnswer={gameId => {
             setIdentifying(null);
             if (gameId) onIdentify(identifying, gameId);
+          }}
+          onSeveralGames={() => {
+            onSortFolder({ path: misnamedPath(identifying), name: identifying.folder });
+            setIdentifying(null);
           }}
         />
       )}

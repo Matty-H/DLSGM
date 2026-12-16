@@ -8,7 +8,7 @@ import AdvancedFilterPanel from './components/AdvancedFilterPanel/AdvancedFilter
 import GamesGrid from './components/GamesGrid/GamesGrid';
 import GameInfoPanel from './components/GameInfoPanel/GameInfoPanel';
 import StatsScreen from './components/StatsScreen/StatsScreen';
-import { PackagePlus, RotateCcw } from 'lucide-react';
+import { FolderCog, PackagePlus, RotateCcw } from 'lucide-react';
 import SettingsScreen, { type SettingsSection } from './components/SettingsScreen/SettingsScreen';
 import ShareScreen from './components/ShareScreen/ShareScreen';
 import HomeScreen from './components/HomeScreen/HomeScreen';
@@ -26,6 +26,8 @@ import { contentOptions, gameContents, hasAllContent } from './lib/contentFilter
 import { currentPlatform, isPlayableHere } from './lib/platforms.js';
 import FolderRenameAssistant from './components/FolderRenameAssistant/FolderRenameAssistant';
 import { useFolderRename } from './hooks/useFolderRename';
+import { useLooseSorting } from './hooks/useLooseSorting';
+import LooseFolderDialog from './components/LooseFolderDialog/LooseFolderDialog';
 import PanicOverlay from './components/PanicOverlay/PanicOverlay';
 import Onboarding from './components/Onboarding/Onboarding';
 import FooterHints, { type FooterHint } from './components/FooterHints/FooterHints';
@@ -79,6 +81,8 @@ export default function App() {
   const playableOnly = playableFilterAvailable && (settings?.playableOnly ?? false);
   // Dossiers mal nommés (« [RJ…] Titre v1.2 ») : revus à chaque scan, renommés sur confirmation.
   const folderRename = useFolderRename(`${library.status}:${library.gameFolders.join('|')}`, library.rescan);
+  // Rangement de dossiers en vrac, en arrière-plan : hors des onglets.
+  const looseSorting = useLooseSorting();
   const importStatus = archiveImport.running
     ? archiveImport.progress
       ? t('Import {index}/{total} : {percent} %', {
@@ -534,9 +538,12 @@ export default function App() {
             busy={folderRename.busy}
             onRename={folderRename.rename}
             unidentified={folderRename.unidentified}
+            sortable={folderRename.sortable}
             onIdentify={folderRename.identify}
             onDismiss={folderRename.dismiss}
             onDismissResults={folderRename.dismissResults}
+            onSortFolder={looseSorting.open}
+            blurAdultContent={settings?.blurAdultContent ?? true}
           />
 
 
@@ -702,7 +709,27 @@ export default function App() {
       <FooterHints
         hints={footerHints}
         actions={
-          activeTab === 'library' &&
+          <>
+          {/* Rangements fermés qui travaillent ou ont fini : sur tous les onglets. */}
+          {looseSorting.sessions
+            .filter(session => session.path !== looseSorting.openPath && (session.busy || session.finished))
+            .map(session => (
+              <button
+                key={session.path}
+                type="button"
+                onClick={() => looseSorting.open(session)}
+                className="btn btn-ghost py-1 text-[12px]"
+                title={t('Plusieurs jeux dans « {name} »', { name: session.name })}
+              >
+                <FolderCog size={14} strokeWidth={2.25} />
+                {session.finished
+                  ? t('Rangement terminé')
+                  : session.percent === null
+                    ? t('Rangement…')
+                    : t('Rangement : {percent} %', { percent: session.percent })}
+              </button>
+            ))}
+          {activeTab === 'library' &&
           !isGamePageOpen && (
             <>
               <button
@@ -720,9 +747,27 @@ export default function App() {
                 {t('Réinitialiser')}
               </button>
             </>
-          )
+          )}
+          </>
         }
       />
+
+      {looseSorting.sessions.map(session => (
+        <LooseFolderDialog
+          key={session.path}
+          path={session.path}
+          name={session.name}
+          hidden={panicActive || session.path !== looseSorting.openPath}
+          blurAdultContent={settings?.blurAdultContent ?? true}
+          onClose={looseSorting.close}
+          onChanged={() => {
+            folderRename.refresh();
+            library.rescan();
+          }}
+          onRemoved={() => looseSorting.remove(session.path)}
+          onActivity={looseSorting.report}
+        />
+      ))}
 
       {/* Hors des onglets : l'import attend la réponse, quel que soit l'écran affiché. */}
       {archiveImport.idRequest && !panicActive && (
@@ -730,6 +775,7 @@ export default function App() {
           key={archiveImport.idRequest.requestId}
           request={archiveImport.idRequest}
           onAnswer={archiveImport.answerId}
+          blurAdultContent={settings?.blurAdultContent ?? true}
         />
       )}
 
