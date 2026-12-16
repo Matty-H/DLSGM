@@ -152,6 +152,14 @@ const wishlistStore = new Store('wishlist.db', {});
 // Cercles suivis : store séparé (un document par identifiant de cercle).
 const followedCirclesStore = new Store('followed-circles.db', {});
 
+// Éléments « ignorés » au rangement (clé `paths`) : ni listés ni proposés, rien n'est touché sur le disque.
+const sortingStore = new Store('sorting.db', { paths: [] });
+
+async function ignoredPaths(): Promise<string[]> {
+  const list = await sortingStore.get('paths');
+  return Array.isArray(list) ? list.filter((value): value is string => typeof value === 'string') : [];
+}
+
 // Mots de passe d'archives mémorisés (clé `passwords`), essayés à chaque import.
 const archivePasswordStore = new Store('archive-passwords.db', { passwords: [] });
 
@@ -2628,9 +2636,13 @@ export function setupIpcHandlers(
     return results;
   });
 
-  handle('find-unidentified-folders', async (): Promise<UnidentifiedFolder[]> =>
-    (await getLibraryRoots()).filter(root => fs.existsSync(root)).flatMap(findUnidentifiedFolders)
-  );
+  handle('find-unidentified-folders', async (): Promise<UnidentifiedFolder[]> => {
+    const ignored = await ignoredPaths();
+    return (await getLibraryRoots())
+      .filter(root => fs.existsSync(root))
+      .flatMap(findUnidentifiedFolders)
+      .filter(folder => !ignored.some(other => path.relative(other, path.join(folder.root, folder.folder)) === ''));
+  });
 
   handle('identify-folder', async (event: IpcMainInvokeEvent, folderPath: unknown, gameId: unknown): Promise<FolderRenameResult> => {
     const roots = (await getLibraryRoots()).filter(root => fs.existsSync(root));
@@ -2668,8 +2680,9 @@ export function setupIpcHandlers(
     const resolved = resolveLooseFolder(roots, folderPath);
     return { roots, ...resolved, isRoot: path.relative(resolved.root, resolved.dir) === '', excluded: await untouchable(roots) };
   };
-  /** Jamais dans une liste à ranger : les jeux en place et le dossier de travail. */
+  /** Jamais dans une liste à ranger : les jeux en place, le dossier de travail et les éléments ignorés. */
   const untouchable = async (roots: string[]): Promise<string[]> => [
+    ...(await ignoredPaths()),
     ...[...scanLibraryRoots(roots).games].map(([gameId, root]) => path.join(root, gameId)),
     path.resolve(workspaceRoot((await getSettings()).workspaceFolder, app.getPath('documents')))
   ];
@@ -2708,7 +2721,23 @@ export function setupIpcHandlers(
     for (const item of items) {
       if (item.kind === 'archive' && !item.gameId && /\.zip$/i.test(item.name)) item.altNames = await zipExeNames(path.join(dir, item.name));
     }
-    return { items, libraryIds: [...games.keys()], installedFrom, isRoot };
+    const ignored = (await ignoredPaths()).filter(other => path.relative(dir, path.dirname(other)) === '' && fs.existsSync(other));
+    return { items, libraryIds: [...games.keys()], installedFrom, isRoot, ignored: ignored.length };
+  });
+
+  handle('ignore-loose-item', (event: IpcMainInvokeEvent, folderPath: unknown, name: unknown) =>
+    writeQueue(async () => {
+      const { dir, excluded } = await looseContext(folderPath);
+      const item = looseItem(dir, name, excluded);
+      await sortingStore.set('paths', [...(await ignoredPaths()), item.path]);
+    })
+  );
+  handle('count-ignored-items', async () => (await ignoredPaths()).filter(other => fs.existsSync(other)).length);
+  /** Sans dossier : tous ; sinon ceux de ce dossier. */
+  handle('restore-ignored-items', async (event: IpcMainInvokeEvent, folderPath?: unknown) => {
+    const dir = folderPath === undefined ? null : (await looseContext(folderPath)).dir;
+    const kept = dir === null ? [] : (await ignoredPaths()).filter(other => path.relative(dir, path.dirname(other)) !== '');
+    await sortingStore.set('paths', kept);
   });
 
   handle('import-loose-item', (event: IpcMainInvokeEvent, folderPath: unknown, name: unknown, gameId: string, options?: { extract?: boolean; password?: string }): Promise<LooseImportResult> =>

@@ -205,6 +205,33 @@ function menuSection(target: SettingsSection): SettingsSection {
 }
 
 /** Ligne de réglage SteamOS : libellé et description à gauche, contrôle à droite. */
+/** Éléments « ignorés » au rangement : les faire reparaître. Rien tant qu'il n'y en a pas. */
+function IgnoredItems({ onRestored }: { onRestored: () => void }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    window.electronAPI.countIgnoredItems().then(setCount).catch(() => setCount(0));
+  }, []);
+  if (count === 0) return null;
+  return (
+    <SettingRow
+      label={t('Éléments ignorés au rangement')}
+      description={t('Les dossiers et archives « ignorés » ne sont plus proposés. Rien n’a été touché sur le disque.')}
+    >
+      <button
+        type="button"
+        onClick={async () => {
+          await window.electronAPI.restoreIgnoredItems();
+          setCount(0);
+          onRestored();
+        }}
+        className="btn"
+      >
+        {t('Réafficher les éléments ignorés ({n})', { n: count })}
+      </button>
+    </SettingRow>
+  );
+}
+
 function SettingRow({ label, description, children }: { label: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-6 border-b border-divider py-4 last:border-0">
@@ -720,6 +747,8 @@ export default function SettingsScreen({
                 onChange={e => setAutoTrashArchives(e.target.checked)}
               />
             </SettingRow>
+
+            <IgnoredItems onRestored={onLibraryChanged} />
 
             <SettingRow
               label={t("Mots de passe d'archives")}

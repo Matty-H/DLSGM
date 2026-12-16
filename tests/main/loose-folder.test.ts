@@ -50,6 +50,12 @@ describe('dossier en vrac', () => {
     expect(parts.map(p => path.basename(p)).sort()).toEqual(['gros.part1.exe', 'gros.part2.rar']);
   });
 
+  it('ne liste plus un élément ignoré, même par les autres parties de son archive', () => {
+    writeTree(root, { 'a.part1.rar': '', 'a.part2.rar': '', 'Jeu/Game.exe': '', 'b.zip': '' });
+    const ignored = [path.join(root, 'a.part1.rar'), path.join(root, 'Jeu')];
+    expect(listLooseItems(root, ignored).map(i => i.name)).toEqual(['b.zip']);
+  });
+
   it('entre dans un dossier de jeux rangé dans un autre, jamais dans un jeu', () => {
     writeTree(root, {
       'lib/Vrac/autres jeux/RJ01234567/index.html': '',

@@ -889,6 +889,8 @@ export interface LooseFolderListing {
   installedFrom: Record<string, string>;
   /** Le dossier rangé est un dossier de bibliothèque : il ne se supprime pas. */
   isRoot?: boolean;
+  /** Éléments de ce dossier que l'utilisateur a ignorés. */
+  ignored?: number;
 }
 
 /** Dossier de bibliothèque où il reste des jeux à ranger. */
@@ -1446,6 +1448,11 @@ export interface ElectronAPI {
 
   // Dossier « en vrac » (chemin complet : `root` + `folder` d'un dossier non identifié).
   listLooseFolder(folderPath: string): Promise<LooseFolderListing>;
+  /** Ne plus proposer cet élément au rangement (rien n'est touché sur le disque). */
+  ignoreLooseItem(folderPath: string, name: string): Promise<void>;
+  countIgnoredItems(): Promise<number>;
+  /** Sans dossier : tous ; sinon ceux de ce dossier. */
+  restoreIgnoredItems(folderPath?: string): Promise<void>;
   findSortableFolders(): Promise<SortableFolder[]>;
   /** Montre dans l'explorateur le dossier à ranger, ou l'un de ses éléments. */
   revealLooseItem(folderPath: string, name?: string): Promise<void>;

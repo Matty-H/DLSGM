@@ -52,7 +52,6 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
   const [candidates, setCandidates] = useState<Record<string, DlsiteSearchResult[]>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [comparisons, setComparisons] = useState<Record<string, GameComparison>>({});
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
   /** Comparaison à amener à l'écran. */
   const [revealed, setRevealed] = useState<string | null>(null);
   const [locked, setLocked] = useState<Set<string>>(new Set());
@@ -255,11 +254,17 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
       onRemoved();
     });
 
-  const toggleSkip = (item: string) =>
-    setSkipped(prev => {
-      const next = new Set(prev);
-      if (!next.delete(item)) next.add(item);
-      return next;
+  const ignore = (item: LooseItem) =>
+    act(item.name, async () => {
+      await window.electronAPI.ignoreLooseItem(path, item.name);
+      await done(t('{name} : ignoré.', { name: item.name }), item.name);
+    });
+
+  const restoreIgnored = () =>
+    act('*', async () => {
+      await window.electronAPI.restoreIgnoredItems(path);
+      await refresh();
+      onChanged();
     });
 
   const row = (item: LooseItem) => {
@@ -270,7 +275,6 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     const hasCopy = item.kind === 'archive' && items.some(other => other.kind === 'folder' && (other.name === gameId || other.name === `${gameId}_copie`));
     const job = jobs[item.name];
     const disabled = job !== undefined;
-    const isSkipped = skipped.has(item.name);
     const found = candidates[item.name];
     const comparison = comparisons[item.name];
     const preview = gameId ? previews[gameId] : undefined;
@@ -282,7 +286,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     );
     return (
       <li key={item.name} data-item={item.name} className="flex flex-col gap-2 border-b border-divider pb-3">
-        <div className={`flex items-center gap-3 ${isSkipped ? 'opacity-50' : ''}`}>
+        <div className="flex items-center gap-3">
           <CoverThumb key={gameId ?? ''} src={preview?.cover} blur={blurAdultContent && (preview?.adult ?? true)} loading={fetching} />
           <div className="min-w-0 flex-1">
             {preview && <span className="block text-[14px] font-semibold">{preview.name}</span>}
@@ -299,10 +303,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
           {present && <span className="tag tag-accent flex-shrink-0">{t('déjà installé')}</span>}
         </div>
 
-        {isSkipped ? (
-          <div className="flex gap-2">{button(t('Reprendre'), () => toggleSkip(item.name), 'btn-ghost')}</div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
             {item.sortPath && !gameId && button(t('Ranger ce dossier…'), () => onSortFolder({ path: item.sortPath!, name: item.name }, path), 'btn-primary')}
             {gameId && !present && button(t('Importer'), () => runImport(item, gameId, false), 'btn-primary')}
             {gameId && present && item.kind === 'folder' && (
@@ -314,20 +315,19 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
             {gameId && present && item.kind === 'archive' && !isInstalledSource && !hasCopy && button(t('Extraire et comparer'), () => runImport(item, gameId, true))}
             {button(t('Identifier…'), () => setIdentifying(item), 'btn-ghost')}
             {button(t('Ouvrir le dossier'), () => void window.electronAPI.revealLooseItem(path, item.name).catch(cause => note(item.name, ipcErrorMessage(cause))), 'btn-ghost')}
-            {button(t('Laisser'), () => toggleSkip(item.name), 'btn-ghost')}
+            {button(t('Ignorer'), () => ignore(item), 'btn-ghost')}
             {button(t('Supprimer'), () => setConfirm(`trash:${item.name}`), 'btn-ghost')}
-          </div>
-        )}
+        </div>
 
-        {!isSkipped && item.sortPath && !gameId && <p className="m-0 text-text-secondary">{t('Ce dossier contient plusieurs jeux.')}</p>}
-        {!isSkipped && isInstalledSource && (
+        {item.sortPath && !gameId && <p className="m-0 text-text-secondary">{t('Ce dossier contient plusieurs jeux.')}</p>}
+        {isInstalledSource && (
           <p className="m-0 text-text-secondary">{t('Le jeu installé vient de cette archive : rien à comparer.')}</p>
         )}
-        {!isSkipped && present && !isInstalledSource && hasCopy && (
+        {present && !isInstalledSource && hasCopy && (
           <p className="m-0 text-text-secondary">{t('Un dossier {id} est déjà là : c’est lui qu’on compare et qui remplace.', { id: gameId! })}</p>
         )}
 
-        {!gameId && !isSkipped && found && found.length > 0 && (
+        {!gameId && found && found.length > 0 && (
           <DlsiteResults results={found.slice(0, 4)} blurAdultContent={blurAdultContent} onChoose={result => setChosen(prev => ({ ...prev, [item.name]: result.gameId }))} />
         )}
 
@@ -413,14 +413,19 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
         {listing && items.length === 0 && (
           <div className="flex items-center gap-3">
             <span className="flex-1">{t('Plus aucun jeu à ranger dans ce dossier.')}</span>
-            {!error && !listing.isRoot && (
+            {!error && !listing.isRoot && !listing.ignored && (
               <button type="button" disabled={working} onClick={trashFolder} className="btn">
                 {t('Mettre le dossier à la corbeille')}
               </button>
             )}
           </div>
         )}
-        {(error || notes['*']) && <p className="m-0 text-danger">{error || notes['*']}</p>}
+        {Boolean(listing?.ignored) && (
+          <button type="button" disabled={working} onClick={restoreIgnored} className="btn btn-ghost self-start py-1 text-[12px]">
+            {t('Réafficher les éléments ignorés ({n})', { n: listing!.ignored! })}
+          </button>
+        )}
+        {(error || notes['*']) &&<p className="m-0 text-danger">{error || notes['*']}</p>}
         {log.length > 0 && (
           <ul className="m-0 max-h-[110px] flex-shrink-0 list-none overflow-y-auto break-all p-0 text-text-secondary">
             {log.map((line, i) => <li key={i}>{line}</li>)}

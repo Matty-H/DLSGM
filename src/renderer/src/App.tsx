@@ -699,7 +699,10 @@ export default function App() {
             handleOpenGameFrom('settings', gameId);
           }}
           onChooseExecutable={library.chooseExecutable}
-          onLibraryChanged={library.rescan}
+          onLibraryChanged={() => {
+            folderRename.refresh();
+            library.rescan();
+          }}
         />
 
       )}

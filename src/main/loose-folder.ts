@@ -86,7 +86,8 @@ export function listLooseItems(dir: string, excluded: string[] = []): LooseItem[
       } catch {
         // première partie absente : montrée telle quelle, l'import dira ce qui manque
       }
-      if (archives.has(first)) continue;
+      // Archive ignorée : ses autres parties ne doivent pas la faire reparaître.
+      if (archives.has(first) || skipped(path.join(dir, first))) continue;
       archives.add(first);
       items.push({ name: first, kind: 'archive', gameId: gameIdFromName(first), searchName: searchNameFromArchive(first) || first });
     }
