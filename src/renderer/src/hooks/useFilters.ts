@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { CreatorFilter } from '../lib/filterManager.js';
 import { ALL_COLLECTIONS } from '../lib/collections.js';
+import type { GameContentKind } from '../../../shared/game-content';
 
 export interface FiltersState {
   searchTerm: string;
@@ -30,6 +31,12 @@ export function useFilters(initialSort: string) {
     setSelectedGenres(prev => (prev.includes(genre) ? prev.filter(g => g !== genre) : [...prev, genre]));
   }, []);
 
+  const [selectedContents, setSelectedContents] = useState<GameContentKind[]>([]);
+
+  const toggleContent = useCallback((kind: GameContentKind) => {
+    setSelectedContents(prev => (prev.includes(kind) ? prev.filter(k => k !== kind) : [...prev, kind]));
+  }, []);
+
   const resetFilters = useCallback(() => {
     setSearchTerm('');
     setSelectedCategoryCode('all');
@@ -38,6 +45,7 @@ export function useFilters(initialSort: string) {
     setSelectedSort('name_asc');
     setCreatorFilter(null);
     setCollectionFilter(ALL_COLLECTIONS);
+    setSelectedContents([]);
   }, []);
 
   return {
@@ -56,6 +64,8 @@ export function useFilters(initialSort: string) {
     setCreatorFilter,
     collectionFilter,
     setCollectionFilter,
+    selectedContents,
+    toggleContent,
     resetFilters
 
   };

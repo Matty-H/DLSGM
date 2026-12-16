@@ -9,6 +9,8 @@ import { execFile, spawn } from 'child_process';
 import Store from './store';
 import { fetchWork } from './dlsite-fetcher';
 import { fetchSteamWork, searchSteamGames } from './steam-fetcher';
+import { detectGameContent } from './game-content';
+import type { GameContentKind } from '../shared/game-content';
 import { steamAppId } from '../shared/game-source';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
@@ -452,6 +454,19 @@ async function startGameProcess(gameId: string, gamePath: string, chosenExecutab
   return result;
 }
 
+/** Moteur et emplacements de sauvegarde d'un jeu (ceux de sa sandbox compris). */
+async function gameSaveLocations(gameId: string, gamePath: string) {
+  const exePath = await resolveExecutable(gameId, gamePath);
+  const installRootAbs = exePath ? path.dirname(exePath) : gamePath;
+  const engine = detectEngine(installRootAbs, exePath);
+  const entry = await cacheStore.get(gameId) as GameMetadata | undefined;
+  const sandboxed = process.platform === 'win32' && (await getSettings()).sandboxLaunch && !entry?.sandboxDisabled;
+  // En sandbox, le jeu écrit dans le registre de sa sandbox : la vraie clé serait vide ou périmée.
+  const found = findSaveLocations(installRootAbs, exePath, engine).filter(location => !(sandboxed && location.registry));
+  const saveLocations: SaveSource[] = [...found, ...await sandboxedSaveLocations(gameId, gamePath, found)];
+  return { installRootAbs, engine, saveLocations };
+}
+
 /**
  * Rassemble les infos "outils" d'un jeu. Le dossier d'installation est celui
  * de l'exécutable (le jeu peut être rangé dans un sous-dossier de RJxxxxxx).
@@ -463,19 +478,13 @@ async function getGameToolsInfo(gameId: string): Promise<Omit<GameToolsInfo, 'sa
 }> {
   const gamePath = await getGameDir(gameId);
   if (!fs.existsSync(gamePath)) throw new Error(tm('Dossier du jeu introuvable'));
-  const exePath = await resolveExecutable(gameId, gamePath);
-  const installRootAbs = exePath ? path.dirname(exePath) : gamePath;
-  const engine = detectEngine(installRootAbs, exePath);
-  const entry = await cacheStore.get(gameId) as GameMetadata | undefined;
-  const sandboxed = process.platform === 'win32' && (await getSettings()).sandboxLaunch && !entry?.sandboxDisabled;
-  // En sandbox, le jeu écrit dans le registre de sa sandbox : la vraie clé serait vide ou périmée.
-  const saveLocations = findSaveLocations(installRootAbs, exePath, engine).filter(location => !(sandboxed && location.registry));
+  const { installRootAbs, engine, saveLocations } = await gameSaveLocations(gameId, gamePath);
   return {
     gamePath,
     installRootAbs,
     engine,
     installRoot: path.relative(gamePath, installRootAbs),
-    saveLocations: [...saveLocations, ...await sandboxedSaveLocations(gameId, gamePath, saveLocations)],
+    saveLocations,
     patches: readPatches(gamePath),
     sandbox: await getGameSandboxInfo(gameId),
     install: readInstallInfo(gamePath)
@@ -2082,6 +2091,26 @@ export function setupIpcHandlers(
       return pickedPaths.add(result.filePaths[0]);
     }
     return null;
+  });
+
+  // Filtres avancés : ce que possède chaque jeu (sauvegardes, captures, patchs...).
+  handle('detect-game-content', async (event: IpcMainInvokeEvent, gameIds: unknown) => {
+    const result: Record<string, GameContentKind[]> = {};
+    if (!Array.isArray(gameIds)) return result;
+    const roots = await getLibraryRoots();
+    const settings = await getSettings();
+    for (const gameId of gameIds) {
+      if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) continue;
+      const gameDir = locateGame(roots, gameId);
+      if (!gameDir) continue;
+      result[gameId] = await detectGameContent({
+        workspaceDir: path.join(workspaceRoot(settings.workspaceFolder, app.getPath('documents')), gameId),
+        patchCount: () => readPatches(gameDir).length,
+        backupCount: async () => (await listSaveBackups(gameId)).length,
+        saveLocations: async () => (await gameSaveLocations(gameId, gameDir)).saveLocations
+      });
+    }
+    return result;
   });
 
   // Plateformes présentes dans le dossier de chaque jeu (filtre « Jouable sur

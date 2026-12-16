@@ -2,6 +2,7 @@ import type { ActiveTheme, CustomTheme } from './themes';
 import type { OsPlatform } from './platforms';
 import type { GamePageLayout } from './game-page-layout';
 import type { VpnMode } from './vpn';
+import type { GameContentKind } from './game-content';
 
 /** Déplacement de la bibliothèque (src/main/library-move.ts). */
 export interface LibraryMovePlan {
@@ -1239,6 +1240,8 @@ export interface ElectronAPI {
   moveGameToFolder(gameId: string, root: string): Promise<{ ok: true; result: LibraryMoveResult } | { ok: false; error: string }>;
   /** Plateformes dont une version est présente dans le dossier de chaque jeu (fichiers .exe, .app/.dmg, .apk). */
   detectGamePlatforms(gameIds: string[]): Promise<Record<string, OsPlatform[]>>;
+  /** Ce que possède chaque jeu présent, pour les filtres avancés (src/main/game-content.ts). */
+  detectGameContent(gameIds: string[]): Promise<Record<string, GameContentKind[]>>;
   /** Déplacement de la bibliothèque vers `target` : vérification et description (src/main/library-move.ts). */
   planLibraryMove(target: string): Promise<{ ok: true; plan: LibraryMovePlan; busy: string | null } | { ok: false; error: string }>;
   /** Déplace la bibliothèque, puis change `destinationFolder` (seulement en cas de succès). */

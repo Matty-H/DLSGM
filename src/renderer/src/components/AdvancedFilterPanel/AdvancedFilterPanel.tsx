@@ -1,6 +1,8 @@
 import RatingStars from '../RatingStars/RatingStars';
 import GenreMultiSelect from '../GenreMultiSelect/GenreMultiSelect';
-import { t } from '../../lib/i18n.js';
+import { t, tr } from '../../lib/i18n.js';
+import { CONTENT_LABELS } from '../../lib/contentFilter.js';
+import type { GameContentKind } from '../../../../shared/game-content';
 
 export interface AdvancedFilterPanelProps {
   show: boolean;
@@ -11,6 +13,10 @@ export interface AdvancedFilterPanelProps {
   onToggleGenre: (genre: string) => void;
   onResetGenres: () => void;
   genreLabel: (genre: string) => string;
+  /** Filtres « possède » qui ont au moins un jeu, avec leur nombre. */
+  contentOptions: { kind: GameContentKind; count: number }[];
+  selectedContents: GameContentKind[];
+  onToggleContent: (kind: GameContentKind) => void;
 }
 
 export default function AdvancedFilterPanel({
@@ -21,7 +27,10 @@ export default function AdvancedFilterPanel({
   selectedGenres,
   onToggleGenre,
   onResetGenres,
-  genreLabel
+  genreLabel,
+  contentOptions,
+  selectedContents,
+  onToggleContent
 }: AdvancedFilterPanelProps) {
   if (!show) return null;
 
@@ -38,6 +47,28 @@ export default function AdvancedFilterPanel({
         <span className="section-title">{t('Genres')}</span>
         <GenreMultiSelect genres={genres} selectedGenres={selectedGenres} onToggleGenre={onToggleGenre} onReset={onResetGenres} labelFor={genreLabel} />
       </div>
+
+      {contentOptions.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <span className="section-title">{t('Avec')}</span>
+          <div className="flex min-h-[38px] flex-wrap items-center gap-2">
+            {contentOptions.map(({ kind, count }) => {
+              const selected = selectedContents.includes(kind);
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onToggleContent(kind)}
+                  className={`btn py-1 text-[12px] ${selected ? 'btn-primary' : ''}`}
+                >
+                  {tr(CONTENT_LABELS[kind])} <span className="opacity-70">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,8 @@ import ArchiveIdDialog from './components/ArchiveIdDialog/ArchiveIdDialog';
 import ArchivePasswordDialog from './components/ArchivePasswordDialog/ArchivePasswordDialog';
 import { useDiskUsage } from './hooks/useDiskUsage';
 import { useGamePlatforms } from './hooks/useGamePlatforms';
+import { useGameContent } from './hooks/useGameContent';
+import { contentOptions, gameContents, hasAllContent } from './lib/contentFilter.js';
 import { currentPlatform, isPlayableHere } from './lib/platforms.js';
 import FolderRenameAssistant from './components/FolderRenameAssistant/FolderRenameAssistant';
 import { useFolderRename } from './hooks/useFolderRename';
@@ -194,6 +196,21 @@ export default function App() {
   // Section des paramètres d'où la page d'un jeu a été ouverte (bilan de santé).
   const settingsReturnSection = useRef<SettingsSection | null>(null);
 
+  // Filtres « possède » : captures, patchs, sauvegardes... (lus à l'ouverture des filtres).
+  const gameContent = useGameContent(
+    library.gameFolders,
+    activeTab === 'library' && (showAdvancedFilters || filters.selectedContents.length > 0),
+    `${library.status}:${selectedGameId ?? ''}:${library.runningGames.size}`
+  );
+  const contentsById = useMemo(
+    () => Object.fromEntries(presentGames.map(({ id }) => [id, gameContents(gameContent[id], gamePlatforms[id])])),
+    [presentGames, gameContent, gamePlatforms]
+  );
+  const availableContents = useMemo(
+    () => contentOptions(Object.values(contentsById), filters.selectedContents),
+    [contentsById, filters.selectedContents]
+  );
+
   const displayedGames = useMemo(() => {
     const filterState = {
       selectedCategoryCode: filters.selectedCategoryCode,
@@ -210,6 +227,7 @@ export default function App() {
     return presentGames
       .filter(game => !playableOnly || isPlayableHere(gamePlatforms[game.id], host))
       .filter(game => matchesFilters(game.data, filterState, game.id))
+      .filter(game => hasAllContent(contentsById[game.id] ?? [], filters.selectedContents))
       .sort((a, b) => compareGames(a, b, filters.selectedSort, diskSizes));
   }, [
     presentGames,
@@ -226,7 +244,9 @@ export default function App() {
     genreNames,
     playableOnly,
     gamePlatforms,
-    host
+    host,
+    contentsById,
+    filters.selectedContents
   ]);
 
   const displayedGameIds = useMemo(() => displayedGames.map(g => g.id), [displayedGames]);
@@ -529,6 +549,9 @@ export default function App() {
             onToggleGenre={filters.toggleGenre}
             onResetGenres={() => filters.setSelectedGenres([])}
             genreLabel={genreNames.label}
+            contentOptions={availableContents}
+            selectedContents={filters.selectedContents}
+            onToggleContent={filters.toggleContent}
           />
 
           <div data-scroll-root className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-2">
