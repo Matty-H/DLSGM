@@ -62,6 +62,7 @@ import type { OsPlatform } from '../shared/platforms';
 import { applyThemeIcon, applyThemeSetting, buildThemeIcon, getActiveTheme, iconPngsFromDataUrls, rerollTheme } from './theme';
 import { appIconLayout } from '../shared/logo';
 import { DEFAULT_THEME, normalizeThemeSetting, sanitizeCustomThemes } from '../shared/themes';
+import { sanitizeGamePageLayout } from '../shared/game-page-layout';
 
 // Durée totale d'un téléchargement d'image (un proxy peut être lent).
 const IMAGE_DOWNLOAD_TIMEOUT_MS = 60000;
@@ -1961,6 +1962,10 @@ export function setupIpcHandlers(
     applyThemeSetting(theme, customThemes);
     return customThemes;
   });
+  // Disposition des tuiles de la page d'un jeu : enregistrée tout de suite.
+  handle('save-game-page-layout', async (event: IpcMainInvokeEvent, layout: unknown) => {
+    await settingsStore.set('gamePageLayout', sanitizeGamePageLayout(layout));
+  });
   on('set-app-icon', (event, dataUrls: unknown) => {
     // Seule la fenêtre principale dessine l'icône (l'overlay et les témoins ont le même thème).
     const window = getWindow();
@@ -1977,6 +1982,8 @@ export function setupIpcHandlers(
     const proxy = protectProxySettings(newSettings.dlsiteProxy, previous.dlsiteProxySecret);
     // Palettes perso : gérées par `save-custom-themes`, jamais écrasées par une copie périmée du formulaire.
     newSettings = { ...newSettings, customThemes: sanitizeCustomThemes(previous.customThemes) };
+    // Tuiles de la page du jeu : de même, par `save-game-page-layout`.
+    newSettings = { ...newSettings, gamePageLayout: sanitizeGamePageLayout(previous.gamePageLayout) };
     // Programmes lancés par DLSGM : un nouveau chemin seulement s'il vient d'une boîte de dialogue.
     newSettings = guardExecutablePaths(newSettings, previous, pickedPaths);
     newSettings = { ...newSettings, extraLibraryFolders: sanitizeExtraFolders(newSettings.destinationFolder, newSettings.extraLibraryFolders) };

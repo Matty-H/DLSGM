@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CircleCheck, ExternalLink, FolderOpen, Pencil, Play, Trash2 } from 'lucide-react';
+import { CircleCheck, ExternalLink, FolderOpen, LayoutGrid, Pencil, Play, Trash2 } from 'lucide-react';
 import Carousel from '../Carousel/Carousel';
+import TileGrid, { Tile } from '../TileGrid/TileGrid';
+import { useGamePageLayout } from '../../hooks/useGamePageLayout';
+import type { TileId } from '../../../../shared/game-page-layout';
 import RatingStars from '../RatingStars/RatingStars';
 import CustomTagsEditor from '../CustomTagsEditor/CustomTagsEditor';
 import CollectionsEditor from '../CollectionsEditor/CollectionsEditor';
@@ -68,22 +71,22 @@ function PlayBarStat({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Section({ id, title, action, children }: { id: TileId; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="panel p-5">
+    <Tile id={id}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <h4 className="section-title m-0">{title}</h4>
         {action}
       </div>
       {children}
-    </section>
+    </Tile>
   );
 }
 
 /**
  * Page d'un jeu façon SteamOS : bandeau d'images en haut avec le titre en
  * surimpression, barre de lancement collante (bouton Jouer vert, temps de
- * jeu, note, actions), puis le contenu sur deux colonnes.
+ * jeu, note, actions), puis le contenu en tuiles que l'utilisateur dispose.
  */
 export default function GameInfoDetails({
   gameId,
@@ -109,6 +112,9 @@ export default function GameInfoDetails({
   isBlurred,
   onReveal
 }: GameInfoDetailsProps) {
+  const [layout, setLayout] = useGamePageLayout();
+  const [editingLayout, setEditingLayout] = useState(false);
+  useEffect(() => setEditingLayout(false), [gameId]);
   // Taille du dossier : en cache, sinon mesurée en tâche de fond.
   const { report: diskReport } = useDiskUsage([gameId]);
   const diskBytes = diskReport?.games[gameId]?.bytes;
@@ -252,6 +258,16 @@ export default function GameInfoDetails({
         </PlayBarStat>
 
         <div className="ml-auto flex gap-2">
+          <button
+            type="button"
+            onClick={() => setEditingLayout(value => !value)}
+            aria-pressed={editingLayout}
+            className={`btn btn-icon ${editingLayout ? 'bg-accent text-on-accent' : ''}`}
+            title={t('Organiser la page')}
+            aria-label={t('Organiser la page')}
+          >
+            <LayoutGrid size={17} strokeWidth={2.25} />
+          </button>
           <button type="button" onClick={onEdit} className="btn btn-icon" title={t('Modifier la fiche')} aria-label={t('Modifier la fiche')}>
             <Pencil size={17} strokeWidth={2.25} />
           </button>
@@ -288,9 +304,8 @@ export default function GameInfoDetails({
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)_360px] items-start gap-5 px-8 py-6">
-        <div className="flex min-w-0 flex-col gap-5">
-          <Section title={t('À propos')}>
+      <TileGrid layout={layout} editing={editingLayout} onChange={setLayout} onDone={() => setEditingLayout(false)}>
+          <Section id="about" title={t('À propos')}>
             {gameData.description ? (
               <p className="m-0 whitespace-pre-line text-[14px] leading-relaxed text-text-secondary">{gameData.description}</p>
             ) : (
@@ -308,7 +323,7 @@ export default function GameInfoDetails({
           </Section>
 
           {detailFields.length > 0 && (
-            <Section title={t('Informations')}>
+            <Section id="details" title={t('Informations')}>
               <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-3">
                 {detailFields.map(f => (
                   <div key={f.label} className="min-w-0">
@@ -337,10 +352,8 @@ export default function GameInfoDetails({
             </Section>
           )}
 
-        </div>
-
-        <div className="flex flex-col gap-5">
           <Section
+            id="tags"
             title={t('Mes tags')}
             action={
               <button
@@ -362,7 +375,7 @@ export default function GameInfoDetails({
             />
           </Section>
 
-          <Section title={t('Collections')}>
+          <Section id="collections" title={t('Collections')}>
             <CollectionsEditor
               collections={collections}
               selectedIds={collectionIds}
@@ -377,7 +390,7 @@ export default function GameInfoDetails({
           </Section>
 
           {recentSessions.length > 0 && (
-            <Section title={t('Dernières sessions')}>
+            <Section id="sessions" title={t('Dernières sessions')}>
               <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
                 {recentSessions.map(session => (
                   <li key={session.start} className="flex justify-between border-b border-divider py-1.5 last:border-0">
@@ -391,14 +404,7 @@ export default function GameInfoDetails({
             </Section>
           )}
 
-        </div>
-      </div>
-
-      {/* Tuiles rangées en colonnes (autant que la largeur en permet), chacune à sa hauteur :
-          en une seule colonne de 360 px, elles faisaient défiler la page sur des écrans entiers. */}
-      <h3 className="section-title m-0 px-8">{t('Outils')}</h3>
-      <div className="columns-[340px] gap-5 px-8 pb-6 pt-3 [&>*]:mb-5 [&>*]:break-inside-avoid">
-        <Section title={t('Exécutable')}>
+        <Section id="executable" title={t('Exécutable')}>
           <div className="flex items-center justify-between gap-3">
             <span className="min-w-0 truncate text-[13px] text-text-secondary" title={gameData.executablePath || undefined}>
               {gameData.executablePath || t('Détection automatique')}
@@ -416,11 +422,11 @@ export default function GameInfoDetails({
           </label>
         </Section>
 
-        <Section title={t('Captures')}>
+        <Section id="captures" title={t('Captures')}>
           <CaptureGallery gameId={gameId} limit={8} />
         </Section>
 
-        <Section title={t('Mes travaux')}>
+        <Section id="work" title={t('Mes travaux')}>
           <WorkspaceSection gameId={gameId} />
         </Section>
 
@@ -440,7 +446,7 @@ export default function GameInfoDetails({
             cheatTableAuto={gameData.cheatTableAuto ?? ''}
             onCheatTableAutoChange={name => onUpdateGame(gameId, { cheatTableAuto: name })}
           />
-      </div>
+      </TileGrid>
     </div>
   );
 }

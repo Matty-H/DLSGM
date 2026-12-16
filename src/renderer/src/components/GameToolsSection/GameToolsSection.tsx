@@ -22,6 +22,7 @@ import {
 import { releaseLabel } from '../../lib/releaseInfo.js';
 import { t, tr, uiLocale } from '../../lib/i18n.js';
 import Trans from '../Trans/Trans';
+import { Tile } from '../TileGrid/TileGrid';
 
 export interface GameToolsSectionProps {
   gameId: string;
@@ -46,16 +47,16 @@ export interface GameToolsSectionProps {
 }
 
 const LABEL_CLASS = 'text-[12px] text-text-muted';
-// Une tuile par outil : la page du jeu les range en colonnes (GameInfoDetails).
-// `empty:hidden` : un outil qui n'affiche rien pour ce jeu ne laisse pas de tuile vide.
-const TILE_CLASS = 'panel flex flex-col gap-4 p-5 text-[13px] empty:hidden';
+// Une tuile par outil, placée par la grille de la page du jeu (TileGrid) ; un
+// outil qui n'affiche rien pour ce jeu ne laisse pas de tuile vide.
+const TILE_CLASS = 'flex flex-col gap-4 text-[13px]';
 
 /**
  * Moteur détecté, emplacements de sauvegarde, et patchs réversibles
  * (traduction automatique BepInEx + XUnity pour Unity Mono, patchs .zip ou
  * dossier fournis par l'utilisateur — décensure, traduction...), et sandbox
  * Sandboxie quand le lancement en sandbox est activé dans les paramètres.
- * Rend une tuile par outil, sans conteneur : c'est la page qui les dispose.
+ * Rend une tuile par outil, sans conteneur : à placer dans une TileGrid.
  */
 export default function GameToolsSection({
   gameId,
@@ -122,7 +123,7 @@ export default function GameToolsSection({
 
   return (
     <>
-      <section className={TILE_CLASS}>
+      <Tile id="engine" className={TILE_CLASS}>
       <div>
         <h4 className="section-title m-0 mb-2">{t('Moteur')}</h4>
         {info ? (
@@ -150,10 +151,10 @@ export default function GameToolsSection({
 
       <GameLocation gameId={gameId} onMoved={() => setLocationVersion(v => v + 1)} />
       {error && <p className="text-danger">{error}</p>}
-      </section>
+      </Tile>
 
       {info && info.saveLocations.length > 0 && (
-        <section className={TILE_CLASS}>
+        <Tile id="saves" className={TILE_CLASS}>
         <div>
           <h4 className="section-title m-0 mb-2">{t('Sauvegardes')}</h4>
           {info.saveLocations.map((location, index) => (
@@ -171,11 +172,11 @@ export default function GameToolsSection({
           ))}
         </div>
         <SaveBackups gameId={gameId} lastPlayed={lastPlayed} refreshKey={savesVersion} />
-        </section>
+        </Tile>
       )}
 
       {info && isWindows && (isRpgMakerWeb || info.engine.engine === 'renpy') && (
-        <section className={TILE_CLASS}>
+        <Tile id="debug" className={TILE_CLASS}>
           <h4 className="section-title m-0 mb-2">{t('Mode debug')}</h4>
           <label className="flex cursor-pointer items-center justify-between gap-3">
             {isRpgMakerWeb ? t('Lancer en mode test') : t('Console et passage du texte non lu')}
@@ -196,16 +197,16 @@ export default function GameToolsSection({
               ? t("Menu de debug F9 sur la carte (interrupteurs, variables, téléportation), outils de développement F8 si le jeu les inclut. Rien n'est modifié dans le dossier du jeu.")
               : t("Console développeur (Maj+O), menu développeur (Maj+D) et passage du texte non lu. Un petit script est ajouté dans game/, retiré en décochant.")}
           </p>
-        </section>
+        </Tile>
       )}
 
       {(info?.engine.engine === 'rpgmaker-mv' || info?.engine.engine === 'rpgmaker-mz') && (
-        <section className={TILE_CLASS}>
+        <Tile id="rpgsave" className={TILE_CLASS}>
           <RpgSaveEditor gameId={gameId} lastPlayed={lastPlayed} onSaved={() => setSavesVersion(v => v + 1)} />
-        </section>
+        </Tile>
       )}
 
-      <section className={TILE_CLASS}>
+      <Tile id="text" className={TILE_CLASS}>
       <TextTools
         gameId={gameId}
         info={info}
@@ -215,16 +216,16 @@ export default function GameToolsSection({
         onLocaleEmulatorChange={onLocaleEmulatorChange}
         sandboxed={sandboxed}
       />
-      </section>
+      </Tile>
 
       {isWindows && (
-        <section className={TILE_CLASS}>
+        <Tile id="cheat" className={TILE_CLASS}>
           <CheatTables gameId={gameId} autoTable={cheatTableAuto} onAutoTableChange={onCheatTableAutoChange} />
-        </section>
+        </Tile>
       )}
 
       {info?.sandbox.globallyEnabled && (
-        <section className={TILE_CLASS}>
+        <Tile id="sandbox" className={TILE_CLASS}>
           <h4 className="section-title m-0 mb-2">{t('Sandbox')}</h4>
           <label className="flex cursor-pointer items-center justify-between gap-3">
             {t('Lancer ce jeu dans Sandboxie')}
@@ -246,11 +247,11 @@ export default function GameToolsSection({
               </button>
             </>
           )}
-        </section>
+        </Tile>
       )}
 
       {info && (
-        <section className={TILE_CLASS}>
+        <Tile id="patches" className={TILE_CLASS}>
           <h4 className="section-title m-0 mb-2">{t('Patchs')}</h4>
 
           {canInstallAutoTranslator(info) && (
@@ -302,7 +303,7 @@ export default function GameToolsSection({
               </button>
             )}
           </div>
-        </section>
+        </Tile>
       )}
     </>
   );

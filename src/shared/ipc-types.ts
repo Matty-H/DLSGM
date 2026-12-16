@@ -1,5 +1,6 @@
 import type { ActiveTheme, CustomTheme } from './themes';
 import type { OsPlatform } from './platforms';
+import type { GamePageLayout } from './game-page-layout';
 
 /** Déplacement de la bibliothèque (src/main/library-move.ts). */
 export interface LibraryMovePlan {
@@ -145,6 +146,8 @@ export interface AppSettings {
    * absent pour une installation existante, `false` une fois l'assistant fini.
    */
   onboardingPending?: boolean;
+  /** Tuiles de la page d'un jeu, enregistrées par `save-game-page-layout` ; absent : disposition d'origine. */
+  gamePageLayout?: GamePageLayout;
 }
 
 /** Version de l'application et mode d'installation (src/main/updater.ts). */
@@ -1212,6 +1215,8 @@ export interface ElectronAPI {
   getActiveTheme(): Promise<ActiveTheme>;
   /** Enregistre la liste des palettes perso (vérifiée par main), renvoie la liste retenue. */
   saveCustomThemes(list: CustomTheme[]): Promise<CustomTheme[]>;
+  /** Enregistre la disposition des tuiles de la page d'un jeu (vérifiée par main). */
+  saveGamePageLayout(layout: GamePageLayout): Promise<void>;
   /** Nouveau tirage du thème (modes aléatoire et turbo). */
   rerollTheme(): Promise<ActiveTheme>;
   /** Icône aux couleurs du thème pour la fenêtre, la zone de notification et le Dock : un PNG (data URL) par taille de `appIconLayout`. */
