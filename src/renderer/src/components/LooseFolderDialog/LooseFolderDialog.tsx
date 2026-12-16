@@ -63,6 +63,8 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
   const [jobs, setJobs] = useState<Record<string, 'waiting' | 'running'>>({});
   const pending = useRef(new Set<string>());
   const [searching, setSearching] = useState(false);
+  /** Élément dont la recherche DLsite est en cours. */
+  const [searched, setSearched] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState('');
@@ -163,6 +165,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     setSearching(true);
     for (const item of unidentified) {
       if (!open.current) return;
+      setSearched(item.name);
       try {
         const found = await window.electronAPI.searchDlsiteGames(item.searchName, item.altNames);
         setCandidates(prev => ({ ...prev, [item.name]: found }));
@@ -171,6 +174,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
         note(item.name, ipcErrorMessage(cause));
       }
     }
+    setSearched(null);
     setSearching(false);
   };
 
@@ -265,6 +269,8 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     const found = candidates[item.name];
     const comparison = comparisons[item.name];
     const preview = gameId ? previews[gameId] : undefined;
+    // Recherche par le nom, ou fiche de l'ID pas encore arrivée.
+    const fetching = searched === item.name || (Boolean(gameId) && preview === undefined && !previewErrors[gameId!]);
     const Icon = item.kind === 'archive' ? Archive : Folder;
     const button = (label: string, onClick: () => void, extra = '') => (
       <button type="button" disabled={disabled} onClick={onClick} className={`btn py-1 text-[12px] ${extra}`}>{label}</button>
@@ -272,7 +278,7 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     return (
       <li key={item.name} data-item={item.name} className="flex flex-col gap-2 border-b border-divider pb-3">
         <div className={`flex items-center gap-3 ${isSkipped ? 'opacity-50' : ''}`}>
-          <CoverThumb key={gameId ?? ''} src={preview?.cover} blur={blurAdultContent && (preview?.adult ?? true)} />
+          <CoverThumb key={gameId ?? ''} src={preview?.cover} blur={blurAdultContent && (preview?.adult ?? true)} loading={fetching} />
           <div className="min-w-0 flex-1">
             {preview && <span className="block text-[14px] font-semibold">{preview.name}</span>}
             {preview?.nameEn && <span className="block text-text-secondary">{preview.nameEn}</span>}

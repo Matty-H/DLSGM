@@ -1,11 +1,19 @@
 import { useState } from 'react';
-import { EyeOff, ImageOff } from 'lucide-react';
+import { EyeOff, ImageOff, LoaderCircle } from 'lucide-react';
 import { t } from '../../lib/i18n.js';
 
 /** Vignette d'un jeu ; une couverture R18 reste floutée jusqu'au clic, comme dans la grille. */
-export default function CoverThumb({ src, blur }: { src: string | null | undefined; blur: boolean }) {
+export default function CoverThumb({ src, blur, loading = false }: { src: string | null | undefined; blur: boolean; loading?: boolean }) {
   const [revealed, setRevealed] = useState(false);
   const box = 'relative flex h-[60px] w-[80px] flex-shrink-0 items-center justify-center overflow-hidden rounded-sm bg-surface-2 text-text-muted';
+  // Fiche en cours de récupération (« animate-spin » tourne même sans animations : c'est un état).
+  if (loading) {
+    return (
+      <span role="status" aria-label={t('Recherche…')} className={`${box} animate-pulse`}>
+        <LoaderCircle size={22} strokeWidth={2.25} className="animate-spin text-accent" />
+      </span>
+    );
+  }
   if (!src) {
     return (
       <span className={box}>

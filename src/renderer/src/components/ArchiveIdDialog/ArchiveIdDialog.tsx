@@ -91,6 +91,14 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
     }
   };
 
+  // Une vignette qui tourne à la place des résultats pendant la recherche.
+  const searchingRow = (
+    <div className="flex flex-shrink-0 items-center gap-3">
+      <CoverThumb src={null} blur={false} loading />
+      <span className="text-[13px] text-text-secondary">{t('Recherche…')}</span>
+    </div>
+  );
+
   return createPortal(
     <div className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6">
       <form
@@ -169,7 +177,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
             {isMakerOnly(id) && (
               <p className="m-0 text-[13px] text-danger">{t("C'est l'ID d'un cercle, pas d'un jeu : colle celui de la page du jeu.")}</p>
             )}
-            {searching && <p className="m-0 text-[13px] text-text-secondary">{t('Recherche…')}</p>}
+            {searching && searchingRow}
             {error && <p className="m-0 text-[13px] text-danger">{error}</p>}
             {dlsiteResults?.length === 0 && (
               <p className="m-0 text-[13px] text-text-secondary">{t("Aucun jeu trouvé : essaie un nom plus court ou le titre japonais, ou colle l'adresse de sa page.")}</p>
@@ -197,7 +205,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
                 {t('Chercher')}
               </button>
             </div>
-            {searching && <p className="m-0 text-[13px] text-text-secondary">{t('Recherche…')}</p>}
+            {searching && searchingRow}
             {error && <p className="m-0 text-[13px] text-danger">{error}</p>}
             {results?.length === 0 && (
               <p className="m-0 text-[13px] text-text-secondary">{t("Aucun jeu trouvé : essaie un nom plus court, ou colle l'adresse de sa page Steam.")}</p>
