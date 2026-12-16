@@ -1,4 +1,4 @@
-import { app, clipboard, ipcMain, dialog, globalShortcut, net, Notification, safeStorage, screen, shell, session, BrowserWindow, IpcMainEvent, IpcMainInvokeEvent, OpenDialogOptions, type Rectangle } from 'electron';
+import { app, clipboard, ipcMain, dialog, globalShortcut, net, Notification, safeStorage, screen, shell, BrowserWindow, IpcMainEvent, IpcMainInvokeEvent, OpenDialogOptions, type Rectangle } from 'electron';
 
 import path from 'path';
 import fs from 'fs';
@@ -46,7 +46,6 @@ import { CHECK_INTERVAL_MS, FollowedCircles } from './followed-circles';
 import { describeWorkspace, workspaceRoot } from './workspace';
 import { snapshotDatabase } from './db-backup';
 import { checkIp } from './ip-check';
-import { Pia } from './pia';
 import { hashSecret, matchesSecret, readLockConfig, secretProblem, unlockTarget, UnlockThrottle, writeLockConfig, type LockConfig, type LockKind } from './app-lock';
 import { DEFAULT_LAN_PORT, LanShare } from './lan-share';
 import { AutoClicker, DEFAULT_AUTO_CLICKER, sanitizeClickerSettings } from './auto-clicker';
@@ -112,8 +111,6 @@ const settingsStore = new Store('settings.db', {
   closeToTray: false,
   autoTrashImportedArchives: false,
   workspaceFolder: '',
-  piaRetry: false,
-  piaRegion: 'jp-tokyo',
   macroRecorder: { enabled: false, recordHotkey: 'F8', playHotkey: 'F9' },
   textractorPath: '',
   textractorOutput: 'both',
@@ -132,18 +129,6 @@ const settingsStore = new Store('settings.db', {
   // existante n'a pas cette clé et ne voit jamais l'assistant.
   onboardingPending: true
 });
-
-// VPN PIA pour refaire les fetchs à restriction régionale.
-const pia = new Pia();
-
-export function isVpnActive(): boolean {
-  return pia.active;
-}
-
-/** Remet PIA dans son état d'avant si une session est ouverte (fermeture de l'app). */
-export async function shutdownVpn(): Promise<void> {
-  if (pia.active) await pia.restore();
-}
 
 const cacheStore = new Store('cache.db', {});
 // Chemins choisis par l'utilisateur dans une boîte de dialogue : seuls acceptés pour les réglages qui lancent un programme.
@@ -337,7 +322,7 @@ async function openCheatSession(executable: string, gameId: string, name: string
       name,
       path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, gameId),
       { pid, processNames: gameExe ? [path.basename(gameExe)] : [] },
-      autorun ? cheatRequestFile() : undefined
+      autorun ? cheatRequestDir() : undefined
     );
   } catch (error) {
     console.error(`Table Cheat Engine ${name} (${gameId}) :`, error);
@@ -383,8 +368,8 @@ async function cheatEngineLaunch(gameId: string): Promise<{ executable: string; 
 /** Copies de session données à Cheat Engine (userData) : régénérées à chaque ouverture. */
 const CHEAT_SESSIONS_DIR = 'cheat-engine-sessions';
 
-const cheatRequestFile = () => path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, 'pending.txt');
-const expectedAutorun = () => autorunScript(cheatRequestFile());
+const cheatRequestDir = () => path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, 'requests');
+const expectedAutorun = () => autorunScript(cheatRequestDir());
 
 /** État du fichier autorun chez le Cheat Engine des paramètres, ou null sans Cheat Engine. */
 async function cheatAutorunStatus(): Promise<AutorunState | null> {
@@ -2648,22 +2633,6 @@ export function setupIpcHandlers(
       console.error('VPN indisponible, pas de reprise :', error);
       return false;
     }
-  });
-
-  // --- VPN Private Internet Access ---
-  handle('get-pia-status', () => pia.status());
-
-  handle('begin-vpn-session', async () => {
-    const { piaRegion } = await getSettings();
-    await pia.begin(piaRegion || 'jp-tokyo');
-    // Connexions HTTP ouvertes avant le tunnel : fermées, pour que les
-    // requêtes suivantes passent bien par le VPN.
-    await session.defaultSession.closeAllConnections();
-  });
-
-  handle('end-vpn-session', async () => {
-    await pia.end();
-    if (!pia.active) await session.defaultSession.closeAllConnections();
   });
 
   // --- Copie de la base (avant une mise à jour groupée) ---

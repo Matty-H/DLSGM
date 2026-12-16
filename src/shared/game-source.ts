@@ -33,6 +33,9 @@ export function steamGameIdFromAppIdFile(content: string): string | null {
   return match ? steamGameId(Number(match[1])) : null;
 }
 
+/** Nom du magasin d'où vient la fiche (nom propre, jamais traduit). */
+export const storeName = (gameId: string): 'DLsite' | 'Steam' => (steamAppId(gameId) !== null ? 'Steam' : 'DLsite');
+
 /** Page du jeu sur son magasin (DLsite, ou Steam pour un ID `ST…`). */
 export function storePageUrl(gameId: string): string {
   const appId = steamAppId(gameId);

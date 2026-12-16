@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TILE_IDS, defaultGamePageLayout, sanitizeGamePageLayout, type GamePageLayout } from '../../src/shared/game-page-layout';
-import { dropTile, hideTile, moveHorizontally, moveVertically, placeTiles, resizeTile, showTile } from '../../src/renderer/src/lib/tileLayout';
+import { dropTile, errorTile, hideTile, moveHorizontally, moveVertically, placeTiles, resizeTile, showTile } from '../../src/renderer/src/lib/tileLayout';
 
 const layout: GamePageLayout = {
   tiles: [{ id: 'about', x: 0, w: 2 }, { id: 'tags', x: 2, w: 1 }, { id: 'details', x: 0, w: 2 }, { id: 'collections', x: 2, w: 1 }],
@@ -62,6 +62,14 @@ describe('édition', () => {
     const back = showTile(without, 'tags', { id: 'tags', x: 2, w: 1 });
     expect(back.hidden).toEqual([]);
     expect(order(back)[0]).toBe('tags');
+  });
+
+  // Régression : les erreurs de patch ou de debug ne s'affichaient que dans « Moteur ».
+  it('une erreur reste visible quand la tuile « Moteur » est retirée', () => {
+    expect(errorTile('patches', ['engine'])).toBe('patches');
+    expect(errorTile('debug', [])).toBe('debug');
+    expect(errorTile('engine', ['engine'])).toBe('text');
+    expect(errorTile('engine', ['engine', 'text'])).toBe('cheat');
   });
 
   it('pose une tuile glissée dans la colonne et au rang du pointeur', () => {

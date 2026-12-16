@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import * as cheerio from 'cheerio';
@@ -318,60 +319,108 @@ ${SESSION_END}
 // tout le code et ne lit dans le profil de l'utilisateur que des *données*
 // (PID, noms de processus, chemin de la table) : un fichier modifiable sans
 // droits n'y fait jamais exécuter de code. Sans demande récente, il ne fait rien.
+//
+// Une demande par session, nommée par un jeton que la copie de session porte en
+// entrée de table : un Cheat Engine ne prend que la demande de la table qu'il a
+// chargée, jamais le chemin d'une autre (une demande unique partagée faisait
+// écrire a.CT dans b.CT quand les deux s'ouvraient coup sur coup).
 
 export const AUTORUN_FILE = 'dlsgm.lua';
 /** Délai laissé à Cheat Engine pour démarrer et prendre la demande. */
 const REQUEST_LIFETIME_S = 120;
+/** Description de l'entrée témoin d'une copie de session, suivie du jeton (hexadécimal). */
+export const SESSION_MARKER = 'DLSGM:session:';
 
-/** `requestPath` : fichier de demande (userData), écrit par `writeSessionRequest`. */
-export function autorunScript(requestPath: string, intervalMs = 3000): string {
+/**
+ * La table avec, en dernière entrée, le témoin portant le jeton de la session.
+ * Le fichier autorun la retire avant d'enregistrer quoi que ce soit.
+ */
+export function addSessionMarker(xml: string, token: string): string {
+  const entry = `<CheatEntry><Description>"${SESSION_MARKER}${token}"</Description><GroupHeader>1</GroupHeader></CheatEntry>`;
+  // La dernière balise fermante est celle de la liste racine (les listes imbriquées ferment avant).
+  const close = xml.lastIndexOf('</CheatEntries>');
+  if (close !== -1) return `${xml.slice(0, close)}${entry}${xml.slice(close)}`;
+  const list = `<CheatEntries>${entry}</CheatEntries>`;
+  if (/<CheatEntries\s*\/>/.test(xml)) return xml.replace(/<CheatEntries\s*\/>/, () => list);
+  const end = xml.lastIndexOf('</CheatTable>');
+  if (end === -1) throw new Error('Table Cheat Engine invalide.');
+  return `${xml.slice(0, end)}${list}${xml.slice(end)}`;
+}
+
+/** `requestDir` : dossier des demandes (userData), écrites par `writeSessionRequest`. */
+export function autorunScript(requestDir: string, intervalMs = 3000): string {
   return `-- Fichier de DLSGM : ouvre ses sessions Cheat Engine sans « Execute this lua script? ».
 -- Sans effet quand Cheat Engine est ouvert autrement. Retrait : DLSGM, Paramètres > Lancement.
 do
-local requestPath = ${luaString(requestPath)}
-local request = createStringList()
-local read = pcall(function() request.loadFromFile(requestPath) end)
-local expires = read and request.Count >= 3 and tonumber(request[0])
-if expires and os.time() <= expires then
--- Demande prise : vidée (\`os.remove\` de Lua ne comprend pas les chemins non ASCII, observé).
-local emptied = createStringList()
-pcall(function() emptied.saveToFile(requestPath) end)
-emptied.destroy()
-local pid = math.floor(tonumber(request[1]) or 0)
-local tablePath = request[2]
-local names = {}
-for i = 3, request.Count - 1 do names[#names + 1] = request[i] end
-request.destroy()
-if string.lower(string.sub(tablePath, -3)) == '.ct' then
+local requestDir = ${luaString(requestDir)}
+local MARKER = '${SESSION_MARKER}'
+local pid, names, tablePath
 ${sessionBody(intervalMs)}
+-- Entrée témoin de la table chargée, et son jeton (hexadécimal seulement : il nomme un fichier).
+local function findMarker()
+  local list = getAddressList()
+  for i = 0, list.Count - 1 do
+    local record = list.getMemoryRecord(i)
+    local token = string.match(record.Description, '^' .. MARKER .. '(%x+)$')
+    if token then return record, token end
+  end
+end
+
+local function takeRequest(token)
+  local requestPath = requestDir .. '\\\\' .. token .. '.txt'
+  local request = createStringList()
+  local read = pcall(function() request.loadFromFile(requestPath) end)
+  local expires = read and request.Count >= 3 and tonumber(request[0])
+  local taken = false
+  if expires and os.time() <= expires then
+    -- Demande prise : vidée (\`os.remove\` de Lua ne comprend pas les chemins non ASCII, observé).
+    local emptied = createStringList()
+    pcall(function() emptied.saveToFile(requestPath) end)
+    emptied.destroy()
+    pid = math.floor(tonumber(request[1]) or 0)
+    tablePath = request[2]
+    names = {}
+    for i = 3, request.Count - 1 do names[#names + 1] = request[i] end
+    taken = string.lower(string.sub(tablePath, -3)) == '.ct'
+  end
+  request.destroy()
+  return taken
+end
+
 -- La table donnée en ligne de commande se charge après les fichiers autorun.
 local previous = onTableLoad
 local started = false
 function onTableLoad(before)
   if previous then pcall(previous, before) end
-  if before or started then return end
+  if before or started or not findMarker() then return end
   started = true
   onTableLoad = previous
   local start = createTimer(nil)
   start.Interval = 200
   start.OnTimer = function(first)
     first.destroy()
-    beginSession()
+    local record, token = findMarker()
+    -- Témoin retiré avant tout : il ne doit jamais être enregistré dans la table.
+    if not record or not pcall(function() record.destroy() end) or findMarker() then return end
+    if takeRequest(token) then beginSession() end
   end
-end
-end
-else
-  request.destroy()
 end
 end
 `;
 }
 
-export function writeSessionRequest(file: string, { pid, processNames, tablePath }: CheatSessionOptions, now = Date.now()): void {
+export function writeSessionRequest(dir: string, token: string, { pid, processNames, tablePath }: CheatSessionOptions, now = Date.now()): void {
   const lines = [String(Math.floor(now / 1000) + REQUEST_LIFETIME_S), String(Number.isInteger(pid) && pid > 0 ? pid : 0), tablePath, ...processNames];
   if (lines.some(line => /[\r\n\0]/.test(line))) throw new Error('Valeur impossible à passer à Cheat Engine.');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, lines.join('\r\n'), 'utf8');
+  fs.mkdirSync(dir, { recursive: true });
+  // Demandes périmées (prises ou jamais lues) : nettoyées à chaque nouvelle demande.
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.txt')) continue;
+    const file = path.join(dir, name);
+    const expires = Number(fs.readFileSync(file, 'utf8').split('\r\n')[0]);
+    if (!(expires * 1000 >= now)) fs.rmSync(file, { force: true });
+  }
+  fs.writeFileSync(path.join(dir, `${token}.txt`), lines.join('\r\n'), 'utf8');
 }
 
 export type AutorunState = 'absent' | 'installed' | 'outdated';
@@ -517,8 +566,8 @@ export function prepareCheatSession(
   name: string,
   sessionDir: string,
   options: Omit<CheatSessionOptions, 'tablePath'>,
-  /** Fichier `autorun` installé : la demande lui est laissée ici, la copie ne porte aucun script. */
-  requestFile?: string
+  /** Fichier `autorun` installé : la demande lui est laissée dans ce dossier, la copie ne porte aucun script. */
+  requestDir?: string
 ): string {
   const tablePath = path.join(dir, name);
   let xml = fs.readFileSync(tablePath, 'utf8').replace(/^\uFEFF/, '');
@@ -532,12 +581,13 @@ export function prepareCheatSession(
     fs.renameSync(`${tablePath}.tmp`, tablePath);
   }
   backupCheatTable(dir, name, xml);
-  if (!requestFile && hasEncodedLuaScript(stripSessionScript(xml))) return tablePath;
+  if (!requestDir && hasEncodedLuaScript(stripSessionScript(xml))) return tablePath;
   fs.mkdirSync(sessionDir, { recursive: true });
   const sessionPath = path.join(sessionDir, name);
-  if (requestFile) {
-    fs.writeFileSync(sessionPath, stripSessionScript(xml), 'utf8');
-    writeSessionRequest(requestFile, { ...options, tablePath });
+  if (requestDir) {
+    const token = randomBytes(16).toString('hex');
+    fs.writeFileSync(sessionPath, addSessionMarker(stripSessionScript(xml), token), 'utf8');
+    writeSessionRequest(requestDir, token, { ...options, tablePath });
   } else {
     fs.writeFileSync(sessionPath, buildSessionTable(xml, sessionScript({ ...options, tablePath })), 'utf8');
   }

@@ -75,6 +75,66 @@ describe('updateAllMetadata', () => {
     expect(cache.RJ5).toEqual({ work_name: 'Retiré de DLsite', circle: 'cat 3', author: ['猫3'] });
   });
 
+  // Régression : la requête anglaise en échec (null) effaçait les traductions déjà connues.
+  it('une requête anglaise en échec ne vide pas les champs anglais connus', async () => {
+    cache = {
+      RJ1: { work_name: '旧', work_name_en: 'Old', circle_en: 'cat 3', language: ['Japonais'] },
+      ST000440: { work_name: '旧', work_name_en: 'Old', circle_en: 'Dev', language: ['Anglais'] }
+    };
+    installElectronApi(async gameId => ({
+      work_name: '新', work_name_en: null, circle_en: null,
+      // DLsite : les langues viennent de la requête japonaise ; Steam : de l'anglaise.
+      language: null, series: null, ...(gameId === 'RJ1' ? { language: ['Anglais'] } : {})
+    }));
+
+    await updateAllMetadata();
+
+    expect(cache.RJ1).toMatchObject({ work_name: '新', work_name_en: 'Old', circle_en: 'cat 3', language: ['Anglais'], series: null });
+    expect(cache.ST000440).toMatchObject({ work_name: '新', work_name_en: 'Old', circle_en: 'Dev', language: ['Anglais'], series: null });
+  });
+
+  it('« Interrompre » arrête aussi la reprise par le VPN, qui fait avancer la progression', async () => {
+    cache = { RJ1: { work_name: 'a' }, RJ2: { work_name: 'b' }, RJ3: { work_name: 'c' } };
+    const api = installElectronApi(async () => {
+      throw new Error('bloquée');
+    });
+    api.prepareVpnRetry.mockResolvedValue(true);
+    let cancelled = false;
+    api.fetchGameMetadata.mockImplementation(async (_id: string, options?: { viaVpn?: boolean }) => {
+      if (!options?.viaVpn) throw new Error('bloquée');
+      cancelled = true; // « Interrompre » pendant la première reprise
+      return { work_name: 'ok' };
+    });
+    const progress: string[] = [];
+
+    const result = await updateAllMetadata({ isCancelled: () => cancelled, onProgress: (done, total) => progress.push(`${done}/${total}`) });
+
+    expect(result.cancelled).toBe(true);
+    expect(result.updated).toHaveLength(1);
+    expect(result.failed).toHaveLength(2);
+    expect(progress.slice(-2)).toEqual(['3/6', '4/6']);
+  });
+
+  it('« Interrompre » arrête la reprise des fiches en échec', async () => {
+    cache = Object.fromEntries(['RJ1', 'RJ2', 'RJ3', 'RJ4', 'RJ5', 'RJ6'].map(id => [id, { work_name: id, fetchFailed: true }]));
+    cache.RJ0 = { work_name: 'ok' };
+    let cancelled = false;
+    const api = installElectronApi(async () => ({ work_name: 'x' }));
+    api.prepareVpnRetry.mockResolvedValue(true);
+    api.fetchGameMetadata.mockImplementation(async (id: string, options?: { viaVpn?: boolean }) => {
+      if (id === 'RJ0' && !options?.viaVpn) throw new Error('bloquée');
+      if (id !== 'RJ0') cancelled = true;
+      return { work_name: 'x' };
+    });
+    Object.assign(api, { downloadGameImages: vi.fn(async () => true) });
+
+    const result = await updateAllMetadata({ isCancelled: () => cancelled });
+
+    expect(result.cancelled).toBe(true);
+    // Les trois reprises déjà parties finissent, aucune autre ne commence.
+    expect(api.fetchGameMetadata.mock.calls.filter(call => call[0] !== 'RJ0')).toHaveLength(3);
+  });
+
   it("s'arrête proprement quand on l'interrompt", async () => {
     installElectronApi(async () => ({ work_name: 'x' }));
     const result = await updateAllMetadata({ isCancelled: () => true });

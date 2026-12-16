@@ -4,7 +4,6 @@ import { Power, Camera, Clapperboard, Download, ExternalLink, Eye, FolderOpen, G
 import { resetAndRedownloadImages, updateAllMetadata, type BulkUpdateResult } from '../../lib/dataFetcher.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import GenreTranslationsEditor from '../GenreTranslationsEditor/GenreTranslationsEditor';
-import WipBadge from '../WipBadge/WipBadge';
 import IpChecker from '../IpChecker/IpChecker';
 import ArchivePasswords from '../ArchivePasswords/ArchivePasswords';
 import SuperPanicSettings from '../SuperPanicSettings/SuperPanicSettings';
@@ -761,11 +760,7 @@ export default function SettingsScreen({
         {section === 'network' && (
           <>
             <SettingRow
-              label={
-                <>
-                  {t('Mode VPN')} <WipBadge />
-                </>
-              }
+              label={t('Mode VPN')}
               description={
                 <>
                   {vpnMode === 'off' && t('DLSGM utilise le réseau de Windows. Le service réglé ci-dessous est gardé sans être utilisé.')}
@@ -790,11 +785,7 @@ export default function SettingsScreen({
               </div>
             </SettingRow>
             <SettingRow
-              label={
-                <>
-                  {t('VPN pour DLsite')} <WipBadge />
-                </>
-              }
+              label={t('VPN pour DLsite')}
               description={
                 <>
                   {t("Le service utilisé selon le mode ci-dessus, par DLSGM seul (ex : un VPN japonais pour les œuvres réservées au Japon). Le mot de passe est chiffré (Windows) et ne s'affiche plus ensuite.")}

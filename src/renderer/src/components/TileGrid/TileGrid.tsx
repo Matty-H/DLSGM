@@ -168,6 +168,9 @@ export default function TileGrid({ layout, editing, onChange, onDone, children }
   );
 }
 
+/** Tuiles retirées par l'utilisateur. */
+export const useHiddenTiles = (): TileId[] => useContext(Context)!.layout.hidden;
+
 const TOOL_BUTTON = 'btn h-8 w-8 justify-center p-0';
 
 /**

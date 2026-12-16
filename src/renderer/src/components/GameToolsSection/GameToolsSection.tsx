@@ -22,7 +22,9 @@ import {
 import { releaseLabel } from '../../lib/releaseInfo.js';
 import { t, tr, uiLocale } from '../../lib/i18n.js';
 import Trans from '../Trans/Trans';
-import { Tile } from '../TileGrid/TileGrid';
+import { Tile, useHiddenTiles } from '../TileGrid/TileGrid';
+import { errorTile } from '../../lib/tileLayout.js';
+import type { TileId } from '../../../../shared/game-page-layout';
 
 export interface GameToolsSectionProps {
   gameId: string;
@@ -74,7 +76,9 @@ export default function GameToolsSection({
   onCheatTableAutoChange
 }: GameToolsSectionProps) {
   const [info, setInfo] = useState<GameToolsInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Erreur et tuile d'où elle vient : affichée là où l'action a été faite.
+  const [error, setError] = useState<{ tile: TileId; message: string } | null>(null);
+  const hiddenTiles = useHiddenTiles();
   const [busy, setBusy] = useState<string | null>(null);
   const [language, setLanguage] = useState('en');
   // Sauvegarde modifiée par l'éditeur : la liste des copies (nouvelle copie « Avant modification ») est à relire.
@@ -88,20 +92,23 @@ export default function GameToolsSection({
     setError(null);
     getGameToolsInfo(gameId)
       .then(result => !cancelled && setInfo(result))
-      .catch(err => !cancelled && setError(ipcErrorMessage(err)));
+      .catch(err => !cancelled && setError({ tile: 'engine', message: ipcErrorMessage(err) }));
     return () => {
       cancelled = true;
     };
   }, [gameId, executablePath, lastPlayed, locationVersion]);
 
-  const run = async (label: string, action: () => Promise<GameToolsInfo | null>) => {
+  const errorIn = (tile: TileId) =>
+    error && errorTile(error.tile, hiddenTiles) === tile ? <p className="text-danger">{error.message}</p> : null;
+
+  const run = async (tile: TileId, label: string, action: () => Promise<GameToolsInfo | null>) => {
     setBusy(label);
     setError(null);
     try {
       const result = await action();
       if (result) setInfo(result);
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      setError({ tile, message: ipcErrorMessage(err) });
     } finally {
       setBusy(null);
     }
@@ -111,7 +118,7 @@ export default function GameToolsSection({
     const confirmed = window.confirm(
       t("Vider la sandbox de ce jeu ? Tout ce qu'il a écrit hors de son dossier (configuration, sauvegardes dans AppData, registre) sera définitivement supprimé. Son dossier n'est pas touché.")
     );
-    if (confirmed) run('clear-sandbox', () => clearGameSandbox(gameId));
+    if (confirmed) run('sandbox', 'clear-sandbox', () => clearGameSandbox(gameId));
   };
 
   const lastPatch = info?.patches[info.patches.length - 1];
@@ -150,7 +157,7 @@ export default function GameToolsSection({
       )}
 
       <GameLocation gameId={gameId} onMoved={() => setLocationVersion(v => v + 1)} />
-      {error && <p className="text-danger">{error}</p>}
+      {errorIn('engine')}
       </Tile>
 
       {info && info.saveLocations.length > 0 && (
@@ -188,7 +195,7 @@ export default function GameToolsSection({
               onChange={e => {
                 const enabled = e.target.checked;
                 if (isRpgMakerWeb) onDebugModeChange(enabled);
-                else run('debug', () => window.electronAPI.setRenpyDebug(gameId, enabled));
+                else run('debug', 'debug', () => window.electronAPI.setRenpyDebug(gameId, enabled));
               }}
             />
           </label>
@@ -197,6 +204,7 @@ export default function GameToolsSection({
               ? t("Menu de debug F9 sur la carte (interrupteurs, variables, téléportation), outils de développement F8 si le jeu les inclut. Rien n'est modifié dans le dossier du jeu.")
               : t("Console développeur (Maj+O), menu développeur (Maj+D) et passage du texte non lu. Un petit script est ajouté dans game/, retiré en décochant.")}
           </p>
+          {errorIn('debug')}
         </Tile>
       )}
 
@@ -216,11 +224,13 @@ export default function GameToolsSection({
         onLocaleEmulatorChange={onLocaleEmulatorChange}
         sandboxed={sandboxed}
       />
+      {errorIn('text')}
       </Tile>
 
       {isWindows && (
         <Tile id="cheat" className={TILE_CLASS}>
           <CheatTables gameId={gameId} autoTable={cheatTableAuto} onAutoTableChange={onCheatTableAutoChange} />
+          {errorIn('cheat')}
         </Tile>
       )}
 
@@ -247,6 +257,7 @@ export default function GameToolsSection({
               </button>
             </>
           )}
+          {errorIn('sandbox')}
         </Tile>
       )}
 
@@ -267,7 +278,7 @@ export default function GameToolsSection({
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => run('translate', () => installAutoTranslator(gameId, language))}
+                onClick={() => run('patches', 'translate', () => installAutoTranslator(gameId, language))}
                 className="btn text-[13px]"
               >
                 {busy === 'translate' ? t('Installation…') : t('Traduction auto (BepInEx)')}
@@ -285,17 +296,17 @@ export default function GameToolsSection({
           ))}
 
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" disabled={busy !== null} onClick={() => run('zip', () => applyUserPatch(gameId, 'zip'))} className="btn text-[13px]">
+            <button type="button" disabled={busy !== null} onClick={() => run('patches', 'zip', () => applyUserPatch(gameId, 'zip'))} className="btn text-[13px]">
               {busy === 'zip' ? t('Application…') : t('Patch .zip…')}
             </button>
-            <button type="button" disabled={busy !== null} onClick={() => run('folder', () => applyUserPatch(gameId, 'folder'))} className="btn text-[13px]">
+            <button type="button" disabled={busy !== null} onClick={() => run('patches', 'folder', () => applyUserPatch(gameId, 'folder'))} className="btn text-[13px]">
               {busy === 'folder' ? t('Application…') : t('Patch dossier…')}
             </button>
             {lastPatch && (
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => run('uninstall', () => uninstallLastPatch(gameId))}
+                onClick={() => run('patches', 'uninstall', () => uninstallLastPatch(gameId))}
                 className="btn btn-ghost text-[13px]"
                 title={t('Désinstaller : {name}', { name: lastPatch.name })}
               >
@@ -303,6 +314,7 @@ export default function GameToolsSection({
               </button>
             )}
           </div>
+          {errorIn('patches')}
         </Tile>
       )}
     </>

@@ -103,13 +103,6 @@ export interface AppSettings {
    * Vide = Documents/DLSGM/Work. Voir src/main/workspace.ts.
    */
   workspaceFolder: string;
-  /**
-   * Refaire les fetchs DLsite en échec à travers Private Internet Access,
-   * connecté le temps des fetchs à `piaRegion` (restriction régionale).
-   */
-  piaRetry: boolean;
-  /** Région PIA (identifiant de `piactl get regions`, ex: jp-tokyo). */
-  piaRegion: string;
   /** Enregistreur de macros (Paramètres › Outils en jeu ; macros par jeu dans macros.db). */
   macroRecorder: MacroRecorderSettings;
   /** Dossier d'installation de Textractor (sous-dossiers x86 / x64 avec TextractorCLI.exe). */
@@ -435,7 +428,6 @@ export interface IpCheckResult {
   wanError?: string;
 }
 
-/** État de Private Internet Access (voir src/main/pia.ts). */
 /** Verrouillage au démarrage (src/main/app-lock.ts) : code PIN (chiffres) ou mot de passe. */
 export type AppLockKind = 'pin' | 'password';
 
@@ -457,16 +449,6 @@ export interface UnlockResult {
   ok: boolean;
   /** Attente avant le prochain essai (trop d'échecs). */
   retryInMs?: number;
-}
-
-export interface PiaStatus {
-  /** piactl trouvé sur ce PC. */
-  available: boolean;
-  connectionState: string | null;
-  region: string | null;
-  regions: string[];
-  /** piactl présent mais sans réponse (service PIA arrêté...). */
-  error?: string;
 }
 
 export interface GameWorkspaceEntry {
@@ -1356,16 +1338,6 @@ export interface ElectronAPI {
   checkIp(): Promise<IpCheckResult>;
   /** Accès à DLsite avec le proxy enregistré : statut HTTP et durée ; lève l'erreur réseau sinon. */
   testDlsiteConnection(): Promise<{ status: number; ms: number }>;
-
-  // VPN Private Internet Access (voir src/main/pia.ts)
-  getPiaStatus(): Promise<PiaStatus>;
-  /**
-   * Connecte PIA à la région des paramètres (ou rejoint la session en cours).
-   * Chaque appel réussi doit être suivi de `endVpnSession`, qui restaure
-   * l'état d'avant (région, connecté ou non) à la fin de la dernière session.
-   */
-  beginVpnSession(): Promise<void>;
-  endVpnSession(): Promise<void>;
 
   // Dossier de travaux d'un jeu (voir src/main/workspace.ts)
 

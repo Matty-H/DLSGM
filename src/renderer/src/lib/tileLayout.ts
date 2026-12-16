@@ -76,6 +76,13 @@ export const resizeTile = (layout: GamePageLayout, id: TileId, delta: -1 | 1): G
     return { ...tile, w, x: Math.min(tile.x, GRID_COLUMNS - w) };
   });
 
+/**
+ * Tuile où afficher l'erreur d'un outil : celle où l'action a été faite, sinon
+ * (retirée) la première encore affichée parmi celles qui existent pour tous les jeux.
+ */
+export const errorTile = (source: TileId, hidden: TileId[]): TileId | undefined =>
+  [source, 'engine' as const, 'text' as const, 'cheat' as const].find(id => !hidden.includes(id));
+
 export const hideTile = (layout: GamePageLayout, id: TileId): GamePageLayout => ({
   tiles: layout.tiles.filter(tile => tile.id !== id),
   hidden: [...layout.hidden.filter(other => other !== id), id]

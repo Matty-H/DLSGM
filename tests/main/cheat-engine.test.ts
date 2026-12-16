@@ -31,7 +31,9 @@ import {
   readCheatTable,
   resolveCheatEngine,
   sessionScript,
-  stripSessionScript
+  stripSessionScript,
+  addSessionMarker,
+  writeSessionRequest
 } from '../../src/main/cheat-engine';
 import { makeTempDir, removeTempDir, writeTree } from '../helpers';
 
@@ -376,21 +378,58 @@ describe('parseCheatTable', () => {
 
 describe('fichier autorun', () => {
   const TABLE = '<CheatTable>\n  <CheatEntries/>\n</CheatTable>\n';
+  const tokenOf = (session: string) => /DLSGM:session:([0-9a-f]{32})"/.exec(fs.readFileSync(session, 'utf8'))![1];
+  const requestLines = (requests: string, session: string) => fs.readFileSync(path.join(requests, `${tokenOf(session)}.txt`), 'utf8').split('\r\n');
+
   it('session sans script dans la table : la demande est laissée à part', () => {
     const dir = path.join(root, 'cheat-tables');
-    const request = path.join(root, 's', 'pending.txt');
+    const requests = path.join(root, 'requests');
     writeTree(dir, { 'a.CT': TABLE });
-    const session = prepareCheatSession(dir, 'a.CT', path.join(root, 's'), { pid: 7, processNames: ['Game.exe'] }, request);
+    const session = prepareCheatSession(dir, 'a.CT', path.join(root, 's'), { pid: 7, processNames: ['Game.exe'] }, requests);
     expect(fs.readFileSync(session, 'utf8')).not.toContain(SESSION_BEGIN);
-    const lines = fs.readFileSync(request, 'utf8').split('\r\n');
+    expect(isCompleteTable(fs.readFileSync(session, 'utf8'))).toBe(true);
+    const lines = requestLines(requests, session);
     expect(Number(lines[0])).toBeGreaterThan(Date.now() / 1000);
     expect(lines.slice(1)).toEqual(['7', path.join(dir, 'a.CT'), 'Game.exe']);
+    // La vraie table n'a pas le témoin.
+    expect(fs.readFileSync(path.join(dir, 'a.CT'), 'utf8')).toBe(TABLE);
+  });
+
+  // Régression : un seul fichier de demande, le Cheat Engine de a.CT recevait le chemin de b.CT.
+  it('deux tables ouvertes coup sur coup : chacune garde sa propre demande', () => {
+    const dir = path.join(root, 'cheat-tables');
+    const sessions = path.join(root, 's');
+    const requests = path.join(root, 'requests');
+    writeTree(dir, { 'a.CT': TABLE, 'b.CT': TABLE });
+    const a = prepareCheatSession(dir, 'a.CT', sessions, { pid: 7, processNames: [] }, requests);
+    const b = prepareCheatSession(dir, 'b.CT', sessions, { pid: 7, processNames: [] }, requests);
+    expect(requestLines(requests, a)[2]).toBe(path.join(dir, 'a.CT'));
+    expect(requestLines(requests, b)[2]).toBe(path.join(dir, 'b.CT'));
+  });
+
+  it('les demandes périmées sont nettoyées, les autres gardées', () => {
+    const requests = path.join(root, 'requests');
+    const options = { pid: 1, processNames: [], tablePath: 'C:\\a.CT' };
+    writeSessionRequest(requests, 'aa', options, Date.now() - 600_000);
+    writeSessionRequest(requests, 'bb', options);
+    writeSessionRequest(requests, 'cc', options);
+    expect(fs.readdirSync(requests).sort()).toEqual(['bb.txt', 'cc.txt']);
+  });
+
+  it('le témoin va en dernière entrée de la liste racine', () => {
+    const nested = '<CheatTable><CheatEntries><CheatEntry><CheatEntries></CheatEntries></CheatEntry></CheatEntries></CheatTable>';
+    for (const table of [TABLE, nested, '<CheatTable>\n</CheatTable>\n']) {
+      const content = parseCheatTable(addSessionMarker(table, 'ab12'))!;
+      expect(content.entries.at(-1)!.description).toBe('DLSGM:session:ab12');
+    }
   });
 
   it('ne lit que des données dans la demande : rien n’y est exécuté', () => {
-    const script = autorunScript('C:\\Users\\x\\pending.txt');
+    const script = autorunScript('C:\\Users\\x\\requests');
     expect(script).not.toMatch(/\b(dofile|loadstring|loadfile|load)\s*\(/);
-    expect(script).toContain('[==[C:\\Users\\x\\pending.txt]==]');
+    expect(script).toContain('[==[C:\\Users\\x\\requests]==]');
+    // Le chemin Lua garde son antislash : '\\' dans le fichier écrit.
+    expect(script).toContain("requestDir .. '\\\\' .. token .. '.txt'");
   });
 
   it('installé, périmé ou absent ; écrit puis retiré', async () => {

@@ -1,3 +1,4 @@
+import { steamAppId } from '../../../shared/game-source';
 import { loadCache, replaceCacheEntry, updateCacheEntry } from './cacheManager.js';
 import type { GameCacheEntry } from './cacheManager.js';
 
@@ -106,15 +107,21 @@ async function retryOneThroughVpn(gameId: string): Promise<void> {
  * incomplètes repartent en une seule fois par le VPN. Ceux qui échouent même
  * ainsi sont notés (`failedThroughVpn`) et ne relancent plus rien à eux seuls.
  */
-export async function retryFailedThroughVpn(gameIds: string[], onChanged?: (gameId: string) => void | Promise<void>): Promise<void> {
+export async function retryFailedThroughVpn(
+  gameIds: string[],
+  onChanged?: (gameId: string) => void | Promise<void>,
+  /** `onQueued` : nombre de jeux à reprendre, une fois le VPN joint ; `isCancelled` arrête la file. */
+  { isCancelled, onQueued }: { isCancelled?: () => boolean; onQueued?: (count: number) => void } = {}
+): Promise<void> {
   const cache = await loadCache();
   const stuck = gameIds.filter(gameId => isStuck(cache[gameId]));
   if (!stuck.some(gameId => !cache[gameId].failedThroughVpn)) return;
   if (!(await window.electronAPI.prepareVpnRetry())) return;
 
   const queue = [...stuck];
+  onQueued?.(queue.length);
   const worker = async () => {
-    for (let gameId = queue.shift(); gameId !== undefined; gameId = queue.shift()) {
+    for (let gameId = queue.shift(); gameId !== undefined && !isCancelled?.(); gameId = queue.shift()) {
       await retryOneThroughVpn(gameId);
       await onChanged?.(gameId);
     }
@@ -129,7 +136,17 @@ export async function retryFailedThroughVpn(gameIds: string[], onChanged?: (game
  */
 export async function updateEntryMetadata(gameId: string, options?: { viaVpn?: boolean }): Promise<boolean> {
   const { work_image: _cover, sample_images: _samples, ...metadata } = await window.electronAPI.fetchGameMetadata(gameId, ...(options ? [options] : []));
-  return updateCacheEntry(gameId, metadata);
+  return updateCacheEntry(gameId, keepKnownTranslations(gameId, metadata));
+}
+
+/**
+ * Une requête anglaise en échec laisse ses champs à `null` : retirés de la
+ * mise à jour, pour ne pas effacer ce qu'on connaissait. Chez Steam les
+ * langues du jeu viennent aussi de cette requête (chez DLsite, de la japonaise).
+ */
+function keepKnownTranslations<T extends object>(gameId: string, metadata: T): T {
+  const fields = ['work_name_en', 'circle_en', ...(steamAppId(gameId) !== null ? ['language'] : [])];
+  return Object.fromEntries(Object.entries(metadata).filter(([key, value]) => value !== null || !fields.includes(key))) as T;
 }
 
 /**
@@ -155,7 +172,7 @@ export async function refetchGameMetadata(gameId: string): Promise<boolean> {
 
   // imagesComplete à false d'abord : si l'app s'arrête pendant le
   // téléchargement, le scan suivant reprendra les images.
-  const saved = await updateCacheEntry(gameId, { ...data, fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false });
+  const saved = await updateCacheEntry(gameId, { ...keepKnownTranslations(gameId, data), fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false });
   if (!saved) throw new Error(`Aucune fiche en cache pour ${gameId}.`);
 
   let imagesComplete = false;
@@ -240,17 +257,32 @@ export async function updateAllMetadata(
   await Promise.all(Array.from({ length: Math.min(BULK_CONCURRENCY, ids.length) }, worker));
 
   // Mode VPN « en cas d'échec » : les échecs repartent ensemble par le VPN.
-  if (result.failed.length > 0 && !result.cancelled && (await window.electronAPI.prepareVpnRetry())) {
+  // Les reprises s'ajoutent au total : la progression continue d'avancer.
+  const cancelled = () => (result.cancelled ||= Boolean(options.isCancelled?.()));
+  if (result.failed.length > 0 && !cancelled() && (await window.electronAPI.prepareVpnRetry())) {
     const failures = result.failed;
     result.failed = [];
+    let total = ids.length + failures.length;
+    options.onProgress?.(done, total);
     for (const failure of failures) {
+      // Interrompu : les échecs restants le restent.
+      if (cancelled()) {
+        result.failed.push(failure);
+        continue;
+      }
       try {
         if (await updateEntryMetadata(failure.gameId, { viaVpn: true })) result.updated.push(failure.gameId);
       } catch (error) {
         result.failed.push({ gameId: failure.gameId, error: ipcMessage(error) });
       }
+      options.onProgress?.(++done, total);
     }
-    await retryFailedThroughVpn(result.skipped);
+    if (!cancelled()) {
+      await retryFailedThroughVpn(result.skipped, () => options.onProgress?.(++done, total), {
+        isCancelled: cancelled,
+        onQueued: count => options.onProgress?.(done, (total += count))
+      });
+    }
   }
 
   return result;

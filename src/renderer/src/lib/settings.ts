@@ -38,8 +38,6 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'neon',
   customThemes: [],
   workspaceFolder: '',
-  piaRetry: false,
-  piaRegion: 'jp-tokyo',
   macroRecorder: { enabled: false, recordHotkey: 'F8', playHotkey: 'F9' },
   textractorPath: '',
   textractorOutput: 'both',

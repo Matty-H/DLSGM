@@ -113,11 +113,6 @@ const electronAPI: ElectronAPI = {
   testDlsiteConnection: () => ipcRenderer.invoke('test-dlsite-connection'),
   checkIp: () => ipcRenderer.invoke('check-ip'),
 
-  // VPN Private Internet Access
-  getPiaStatus: () => ipcRenderer.invoke('get-pia-status'),
-  beginVpnSession: () => ipcRenderer.invoke('begin-vpn-session'),
-  endVpnSession: () => ipcRenderer.invoke('end-vpn-session'),
-
   // Dossier de travaux d'un jeu
 
 

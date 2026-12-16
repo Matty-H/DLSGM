@@ -32,8 +32,6 @@ export interface AppSettings {
   workspaceFolder: string;
   /** Autres dossiers de bibliothèque (le principal est destinationFolder). */
   extraLibraryFolders?: string[];
-  piaRetry: boolean;
-  piaRegion: string;
   macroRecorder: MacroRecorderSettings;
   textractorPath: string;
   textractorOutput: 'clipboard' | 'file' | 'both';

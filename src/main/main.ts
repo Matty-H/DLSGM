@@ -6,7 +6,7 @@ import { setMainLanguage } from './i18n';
 import { PROFILE_MIGRATIONS, runMigrations } from './migrations';
 import { holdStores } from './store';
 import { finishPendingInstall } from './updater';
-import { setupIpcHandlers, setupLockScreenHandlers, setLockSession, seedDecoyProfile, getImgCacheDir, getSettings, isInside, shutdownLanShare, shutdownVpn, isVpnActive, shutdownInGameTools, togglePanic, captureFilePath, runStartupUpdateCheck } from './ipc-handlers';
+import { setupIpcHandlers, setupLockScreenHandlers, setLockSession, seedDecoyProfile, getImgCacheDir, getSettings, isInside, shutdownLanShare, shutdownInGameTools, togglePanic, captureFilePath, runStartupUpdateCheck } from './ipc-handlers';
 import { applyNetwork, blockNetwork } from './dlsite-net';
 import { resolveVpnMode } from '../shared/vpn';
 import { hideInsteadOfClose, setTrayEnabled, setTrayIcon } from './tray';
@@ -302,20 +302,6 @@ app.whenReady().then(async () => {
     else mainWindow?.show(); // fenêtre cachée dans la zone de notification
   });
 
-});
-
-// VPN PIA ouvert par DLSGM (fetchs en cours) : remis dans son état d'avant
-// avant de quitter, sinon la machine resterait connectée au Japon.
-let vpnRestored = false;
-app.on('before-quit', (event) => {
-  // Uniquement si une session est ouverte : sinon on ne retarde pas la
-  // fermeture (mise à jour automatique comprise).
-  if (vpnRestored || !isVpnActive()) return;
-  event.preventDefault();
-  vpnRestored = true;
-  shutdownVpn()
-    .catch(error => console.error('Restauration de PIA impossible:', error))
-    .finally(() => app.quit());
 });
 
 // Libération des raccourcis à la fermeture

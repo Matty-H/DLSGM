@@ -6,6 +6,7 @@ import { categoryLabel, categoryMap } from '../../lib/metadataManager.js';
 import { applyImageEdit, type ImageEditSource } from '../../lib/gameImages.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
+import { storeName } from '../../../../shared/game-source';
 
 /** Convertit une date ISO en format DDMMYYYY pour l'affichage dans le formulaire. */
 function isoToDDMMYYYY(isoString?: string): string {
@@ -36,7 +37,7 @@ export interface ManualEditFormProps {
   allGenres: string[];
   onCancel: () => void;
   onSave: (data: any) => void;
-  /** Fetch DLsite forcé (remplace métadonnées et images) ; rejette si le fetch échoue. */
+  /** Fetch forcé depuis le magasin du jeu (remplace métadonnées et images) ; rejette si le fetch échoue. */
   onRefetch: () => Promise<void>;
 }
 
@@ -44,6 +45,7 @@ let draftIdCounter = 0;
 const nextDraftId = () => `draft-${++draftIdCounter}`;
 
 export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getSampleImageSrc, allGenres, onCancel, onSave, onRefetch }: ManualEditFormProps) {
+  const store = storeName(gameId);
   const [name, setName] = useState(gameData.work_name || '');
   const [creator, setCreator] = useState(gameData.circle || gameData.author || '');
   const [releaseDate, setReleaseDate] = useState(isoToDDMMYYYY(gameData.release_date));
@@ -155,8 +157,8 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
   const handleRefetch = async () => {
     if (isRefetching || isSaving) return;
     const confirmed = window.confirm(
-      t('Récupérer à nouveau la fiche depuis DLsite ?') + '\n\n' +
-        t("Les informations et les images seront remplacées par celles de DLsite, y compris tes modifications manuelles (celles de ce formulaire non enregistrées sont perdues). Ta note, tes tags, ton temps de jeu et l'exécutable choisi sont conservés. Si DLsite ne répond pas, rien n'est modifié.")
+      t('Récupérer à nouveau la fiche depuis {store} ?', { store }) + '\n\n' +
+        t("Les informations et les images seront remplacées par celles de {store}, y compris tes modifications manuelles (celles de ce formulaire non enregistrées sont perdues). Ta note, tes tags, ton temps de jeu et l'exécutable choisi sont conservés. Si {store} ne répond pas, rien n'est modifié.", { store })
     );
     if (!confirmed) return;
     setIsRefetching(true);
@@ -164,7 +166,7 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
     try {
       await onRefetch();
     } catch (error) {
-      setSaveError(t('Récupération depuis DLsite impossible, fiche inchangée : {error}', { error: ipcErrorMessage(error) }));
+      setSaveError(t('Récupération depuis {store} impossible, fiche inchangée : {error}', { store, error: ipcErrorMessage(error) }));
       setIsRefetching(false);
     }
   };
@@ -299,10 +301,10 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
             onClick={handleRefetch}
             disabled={isSaving || isRefetching}
             className="btn btn-ghost mr-auto"
-            title={t('Remplace les informations et les images par celles de DLsite')}
+            title={t('Remplace les informations et les images par celles de {store}', { store })}
           >
             <RefreshCw size={15} strokeWidth={2.25} className={isRefetching ? 'animate-spin' : ''} />
-            {isRefetching ? t('Récupération…') : t('Récupérer depuis DLsite')}
+            {isRefetching ? t('Récupération…') : t('Récupérer depuis {store}', { store })}
           </button>
           <button type="button" onClick={handleSave} disabled={isSaving || isRefetching} className="btn btn-primary min-w-[140px]">
             {isSaving ? t('Enregistrement…') : t('Enregistrer')}
