@@ -207,8 +207,8 @@ export default function App() {
     `${library.status}:${selectedGameId ?? ''}:${library.runningGames.size}`
   );
   const contentsById = useMemo(
-    () => Object.fromEntries(presentGames.map(({ id }) => [id, gameContents(gameContent[id], gamePlatforms[id])])),
-    [presentGames, gameContent, gamePlatforms]
+    () => Object.fromEntries(presentGames.map(({ id, data }) => [id, gameContents(gameContent[id], data.launchArguments)])),
+    [presentGames, gameContent]
   );
   const availableContents = useMemo(
     () => contentOptions(Object.values(contentsById), filters.selectedContents),

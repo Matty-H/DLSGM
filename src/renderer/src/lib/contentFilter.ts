@@ -1,9 +1,8 @@
 import { GAME_CONTENT_KINDS, type GameContentKind } from '../../../shared/game-content.js';
-import type { OsPlatform } from '../../../shared/platforms.js';
 import { msg } from './i18n.js';
 
 export const CONTENT_LABELS: Record<GameContentKind, string> = {
-  executable: msg('Exécutable'),
+  launchArguments: msg('Arguments de lancement'),
   save: msg('Sauvegarde'),
   captures: msg('Captures'),
   patches: msg('Patchs'),
@@ -11,10 +10,9 @@ export const CONTENT_LABELS: Record<GameContentKind, string> = {
   work: msg('Dossier Work')
 };
 
-/** Contenus d'un jeu : ceux relevés par main, plus « exécutable » (Windows ou Mac). */
-export function gameContents(found: GameContentKind[] | undefined, platforms: OsPlatform[] | undefined): GameContentKind[] {
-  const executable = platforms?.some(platform => platform === 'windows' || platform === 'mac') ?? false;
-  return executable ? ['executable', ...(found ?? [])] : (found ?? []);
+/** Contenus d'un jeu : ceux relevés par main, plus ses arguments de lancement (dans sa fiche). */
+export function gameContents(found: GameContentKind[] | undefined, launchArguments: string | undefined): GameContentKind[] {
+  return launchArguments?.trim() ? ['launchArguments', ...(found ?? [])] : (found ?? []);
 }
 
 /** Le jeu possède tous les contenus demandés. */

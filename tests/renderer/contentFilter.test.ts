@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { contentOptions, gameContents, hasAllContent } from '../../src/renderer/src/lib/contentFilter';
 
 describe('filtres de contenu', () => {
-  it('ajoute « exécutable » pour un .exe ou un .app, pas pour un .apk seul', () => {
-    expect(gameContents(['save'], ['windows'])).toEqual(['executable', 'save']);
-    expect(gameContents(undefined, ['android'])).toEqual([]);
+  it('ajoute « arguments de lancement » seulement au jeu qui en a', () => {
+    expect(gameContents(['save'], '-dx11')).toEqual(['launchArguments', 'save']);
+    expect(gameContents(['save'], undefined)).toEqual(['save']);
+    expect(gameContents(undefined, '   ')).toEqual([]);
   });
 
   it('exige tous les contenus cochés', () => {
