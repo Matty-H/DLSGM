@@ -1,22 +1,23 @@
 # Short title of each release, shown on GitHub as « <version> - <title> ».
+# A few words with a mood, a bit cheeky: not a description of the changes.
 # One line per version: <version> <title>. The CI applies the whole list at each tag.
-1.0.0 First release
-1.1.0 English and Japanese
-1.1.1 Silent updates
-1.2.0 Translation files
-1.2.1 Color themes
-1.2.2 Custom palettes
-1.3.0 Launch arguments and archive passwords
-1.3.1 Windows and Mac sharing fixes
-1.4.0 Super panic button and first-run assistant
-1.5.0 Followed circles, save editor, multiple folders
-1.5.1 Panic screen fix
-1.5.2 App lock
-1.5.3 Crisp icons
-1.5.4 GitHub link in Settings
-1.5.5 macOS update fix
-1.6.0 Cheat Engine tables
-1.7.0 Animations and Cheat Engine overlay
-1.8.0 Steam update
-1.8.1 Archives without an ID
-1.9.0 Your game page and VPN modes
+1.0.0 Hello, world
+1.1.0 Speak my language
+1.1.1 Sneaky updates
+1.2.0 Lost no more in translation
+1.2.1 Fresh paint
+1.2.2 Paint it yourself
+1.3.0 Open sesame
+1.3.1 Mac and PC, friends again
+1.4.0 Boss is coming!
+1.5.0 Stalker mode
+1.5.1 No more flashbang
+1.5.2 Keep out
+1.5.3 Pixel perfect
+1.5.4 Come say hi
+1.5.5 Calm down, Mac
+1.6.0 Cheater, cheater
+1.7.0 Smooth moves
+1.8.0 Full Steam ahead
+1.8.1 Who are you?
+1.9.0 Make yourself at home
