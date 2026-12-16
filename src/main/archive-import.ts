@@ -2,7 +2,7 @@ import { utilityProcess } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { isPasswordFailure, type SevenZipProgress, type SevenZipRequest, type SevenZipResult } from './archive-7z';
-import { gameIdFromName, gameIdsIn, isAddressOnlyText, isSiteFileName, mergeReleaseNames, passwordsFromArchiveName, passwordsFromFolder, readText, siteNames, writeInstallInfo } from './release-names';
+import { gameIdFromName, gameIdsIn, isAddressOnlyText, isSiteFileName, mergeReleaseNames, passwordsFromArchiveName, passwordsFromFolder, readText, searchNameFromArchive, siteNames, writeInstallInfo } from './release-names';
 import { tm } from './i18n';
 import { EncryptedZipError, extractZip } from './zip-extract';
 
@@ -312,6 +312,12 @@ export interface ImportOptions {
    * interne ou un nouvel essai de mot de passe : c'est celui de l'étape, pas de l'import entier.
    */
   onProgress?: (fraction: number) => void;
+  /**
+   * Aucun ID dans les noms : demandé à l'utilisateur, l'archive restant
+   * extraite en attendant sa réponse. null = abandon (rien n'est importé).
+   * `searchName` : titre probable du jeu, d'après le nom de l'archive.
+   */
+  askGameId?: (request: { file: string; searchName: string }) => Promise<string | null>;
 }
 
 /**
@@ -362,9 +368,10 @@ export async function importArchive(archivePath: string, destinationFolder: stri
     const treeIds = idsInTree(root);
     const gameId = idFromArchive
       ?? names.map(gameIdFromName).find(id => id !== null)
-      ?? (treeIds.size === 1 ? [...treeIds][0] : null);
+      ?? (treeIds.size === 1 ? [...treeIds][0] : null)
+      ?? await options.askGameId?.({ file: path.basename(archivePath), searchName: searchNameFromArchive(path.basename(archive)) });
     if (!gameId || !GAME_ID_REGEX.test(gameId)) {
-      throw new Error(tm("ID DLsite introuvable (ni dans le nom de l'archive, ni dans son contenu) : renomme l'archive avec l'ID, ex: RJ01234567.zip."));
+      throw new Error(tm("ID DLsite introuvable (ni dans le nom de l'archive, ni dans son contenu) : archive non importée."));
     }
     const target = path.join(destinationFolder, gameId);
     if (fs.existsSync(target) || options.isInLibrary?.(gameId)) throw new Error(tm("{id} est déjà dans la bibliothèque : rien n'a été importé.", { id: gameId }));

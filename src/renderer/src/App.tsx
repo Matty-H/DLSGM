@@ -17,6 +17,7 @@ import ImportResults from './components/ImportResults/ImportResults';
 import ArchiveCleanupToast from './components/ArchiveCleanupToast/ArchiveCleanupToast';
 import { useArchiveImport } from './hooks/useArchiveImport';
 import { useArchiveDrop } from './hooks/useArchiveDrop';
+import ArchiveIdDialog from './components/ArchiveIdDialog/ArchiveIdDialog';
 import ArchivePasswordDialog from './components/ArchivePasswordDialog/ArchivePasswordDialog';
 import { useDiskUsage } from './hooks/useDiskUsage';
 import { useGamePlatforms } from './hooks/useGamePlatforms';
@@ -697,6 +698,15 @@ export default function App() {
           )
         }
       />
+
+      {/* Hors des onglets : l'import attend la réponse, quel que soit l'écran affiché. */}
+      {archiveImport.idRequest && !panicActive && (
+        <ArchiveIdDialog
+          key={archiveImport.idRequest.requestId}
+          request={archiveImport.idRequest}
+          onAnswer={archiveImport.answerId}
+        />
+      )}
 
       {archiveImport.cleanup && !panicActive && (
         <ArchiveCleanupToast

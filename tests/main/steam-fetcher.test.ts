@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const netFetch = vi.hoisted(() => vi.fn());
 vi.mock('electron', () => ({ net: { fetch: netFetch } }));
 
-import { buildSteamWork, fetchSteamWork, largerCoverCandidates, parseSteamDate, parseSteamLanguages, type SteamAppData } from '../../src/main/steam-fetcher';
+import { buildSteamWork, fetchSteamWork, largerCoverCandidates, parseSteamDate, parseSteamLanguages, searchSteamGames, type SteamAppData } from '../../src/main/steam-fetcher';
 
 // Réponses réduites, d'après celles de l'API du magasin pour l'application 3576350 (japonais et anglais).
 const ja: SteamAppData = {
@@ -178,5 +178,29 @@ describe('fetchSteamWork (net.fetch simulé)', () => {
       expect(metadata.work_image).toBe(HEADER);
       expect(metadata.work_name_en).toBe('Game');
     }
+  });
+});
+
+describe('searchSteamGames', () => {
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  beforeEach(() => netFetch.mockReset());
+
+  it('rend les applications trouvées sous leur ID DLSGM', async () => {
+    netFetch.mockResolvedValue(json({ items: [{ type: 'app', id: 4327690, name: 'Jeu' }, { type: 'sub', id: 12, name: 'Lot' }, { type: 'app', id: 480, name: 'Spacewar' }] }));
+    expect(await searchSteamGames(' Mon jeu & co ')).toEqual([{ gameId: 'ST4327690', name: 'Jeu' }]);
+    expect(netFetch.mock.calls[0][0]).toContain('term=Mon%20jeu%20%26%20co&l=english');
+  });
+
+  it("une adresse de page Steam désigne directement son jeu", async () => {
+    netFetch.mockResolvedValue(json({ '440': { success: true, data: { name: 'Team Fortress 2' } } }));
+    expect(await searchSteamGames('https://store.steampowered.com/app/440/Team_Fortress_2/')).toEqual([{ gameId: 'ST000440', name: 'Team Fortress 2' }]);
+  });
+
+  it('cherche un titre japonais en japonais, et ne demande rien pour une saisie vide', async () => {
+    netFetch.mockResolvedValue(json({ items: [] }));
+    expect(await searchSteamGames('  ')).toEqual([]);
+    expect(netFetch).not.toHaveBeenCalled();
+    await searchSteamGames('幽霊調教');
+    expect(netFetch.mock.calls[0][0]).toContain('l=japanese');
   });
 });

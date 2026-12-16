@@ -52,6 +52,24 @@ export function mergeReleaseNames(names: string[]): Omit<ReleaseName, 'gameId'> 
   return { version: parsed.find(p => p.version)?.version ?? null, dlc: parsed.some(p => p.dlc) };
 }
 
+/**
+ * Titre probable du jeu d'après le nom de son archive, pour le chercher sur
+ * un magasin : sans étiquettes entre crochets, site de diffusion, version ni
+ * séparateurs (`Titre_du_jeu-1.0.0.7z` → « Titre du jeu »).
+ */
+export function searchNameFromArchive(name: string): string {
+  return archiveBase(name)
+    .replace(BRACKET_TAG, ' ')
+    .replace(LEADING_DOMAIN, ' ')
+    .replace(/_/g, ' ')
+    // Version : « v1.2 », « Ver.1.03 », ou un numéro à points sans « v » (« -1.0.0 »).
+    .replace(/(^|[^A-Za-z0-9])v(?:er(?:sion)?)?[\s.]?\d+(?:\.\d+)*[a-z]?(?![A-Za-z0-9])/gi, '$1')
+    .replace(/(^|[\s-])\d+(?:\.\d+)+[a-z]?(?![A-Za-z0-9])/g, '$1')
+    .replace(/[\s.]+/g, ' ')
+    .replace(/^[\s\-+]+|[\s\-+(]+$|\(\s*\)/g, '')
+    .trim();
+}
+
 // --- Mots de passe probables ---------------------------------------------
 
 // Mot-clé puis « : » ou « = » (obligatoire : « passage » n'annonce rien) ; formes longues d'abord.

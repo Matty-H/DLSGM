@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { ArchiveImportProgress, AutoClickerStatus, DictionaryStatus, ElectronAPI, GameDiskUsage, MacroRecorderStatus, OcrView, TextractorView, PixelTriggerStatus, TriggerZonesView, LanReceiverStatus, LanTransferProgress, UpdateDownloadProgress } from '../shared/ipc-types';
+import type { ArchiveIdRequest, ArchiveImportProgress, AutoClickerStatus, DictionaryStatus, ElectronAPI, GameDiskUsage, MacroRecorderStatus, OcrView, TextractorView, PixelTriggerStatus, TriggerZonesView, LanReceiverStatus, LanTransferProgress, UpdateDownloadProgress } from '../shared/ipc-types';
 import type { ActiveTheme } from '../shared/themes';
 
 /**
@@ -83,6 +83,15 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('import-dropped-archives', Array.from(files).map(file => webUtils.getPathForFile(file)).filter(Boolean)),
   trashImportedArchives: (importIds) => ipcRenderer.invoke('trash-imported-archives', importIds),
   retryArchiveImport: (retryId, password, remember) => ipcRenderer.invoke('retry-archive-import', retryId, password, remember),
+  onArchiveIdRequest: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, request: ArchiveIdRequest) => callback(request);
+    ipcRenderer.on('archive-id-request', listener);
+    return () => {
+      ipcRenderer.removeListener('archive-id-request', listener);
+    };
+  },
+  answerArchiveId: (requestId, gameId) => ipcRenderer.invoke('answer-archive-id', requestId, gameId),
+  searchSteamGames: term => ipcRenderer.invoke('search-steam-games', term),
   listArchivePasswords: () => ipcRenderer.invoke('list-archive-passwords'),
   addArchivePassword: password => ipcRenderer.invoke('add-archive-password', password),
   removeArchivePassword: password => ipcRenderer.invoke('remove-archive-password', password),

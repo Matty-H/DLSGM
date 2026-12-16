@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ArchiveImportProgress, ArchiveImportResult } from '../../../shared/ipc-types';
+import type { ArchiveIdRequest, ArchiveImportProgress,ArchiveImportResult } from '../../../shared/ipc-types';
 import { ipcErrorMessage } from '../lib/gameTools.js';
 import { t } from '../lib/i18n.js';
 
@@ -38,6 +38,15 @@ export function useArchiveImport(onImported: () => void) {
       }),
     []
   );
+
+  // Archive sans ID : l'import en cours attend la réponse.
+  const [idRequest, setIdRequest] = useState<ArchiveIdRequest | null>(null);
+  useEffect(() => window.electronAPI.onArchiveIdRequest(setIdRequest), []);
+  const answerId = useCallback((gameId: string | null) => {
+    if (!idRequest) return;
+    setIdRequest(null);
+    window.electronAPI.answerArchiveId(idRequest.requestId, gameId);
+  }, [idRequest]);
 
   const runningRef = useRef(false);
   /** Lance un lot : `invoke` est l'appel à main (sélecteur de fichiers, ou archives lâchées). */
@@ -118,6 +127,8 @@ export function useArchiveImport(onImported: () => void) {
     results,
     dismiss: () => setResults(null),
     retry,
+    idRequest,
+    answerId,
     passwordPrompt,
     skipPassword: (retryId: string) => setSkipped(prev => new Set(prev).add(retryId)),
     askPassword: (retryId: string) => setSkipped(prev => {

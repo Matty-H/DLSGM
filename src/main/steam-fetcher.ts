@@ -1,7 +1,7 @@
 import { net } from 'electron';
 import * as cheerio from 'cheerio';
-import type { GameMetadata } from '../shared/ipc-types';
-import { steamAppId } from '../shared/game-source';
+import type { GameMetadata, SteamSearchResult } from '../shared/ipc-types';
+import { steamAppId, steamGameId } from '../shared/game-source';
 import type { FetchedWork } from './dlsite-fetcher';
 import { tm } from './i18n';
 
@@ -218,6 +218,39 @@ async function largerCover(headers: (string | undefined)[]): Promise<string | nu
     }
   }
   return null;
+}
+
+const MAX_SEARCH_RESULTS = 10;
+
+/**
+ * Jeux du magasin correspondant à un nom (API publique `storesearch`, sans
+ * compte, jeux adultes compris — vérifié). Une adresse de page Steam désigne
+ * directement son jeu. Les bandes-son et artbooks y sont aussi des « app » :
+ * c'est l'utilisateur qui choisit.
+ */
+export async function searchSteamGames(term: string): Promise<SteamSearchResult[]> {
+  const query = term.trim().slice(0, 200);
+  if (!query) return [];
+
+  const url = /store\.steampowered\.com\/app\/(\d{1,9})/i.exec(query);
+  if (url) {
+    const gameId = steamGameId(Number(url[1]));
+    if (!gameId) return [];
+    const data = await fetchAppData(Number(url[1]), 'english');
+    return [{ gameId, name: data.name ? plainText(data.name) : gameId }];
+  }
+
+  // Titre japonais : cherché et affiché en japonais, sinon en anglais.
+  const language = /[぀-ヿ㐀-鿿]/.test(query) ? 'l=japanese&cc=JP' : 'l=english&cc=US';
+  const response = await steamFetch(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(query)}&${language}`);
+  if (!response.ok) throw new Error(tm('Échec de la recherche Steam (HTTP {status}).', { status: response.status }));
+  const body = await response.json() as { items?: { type?: string; id?: number; name?: string }[] } | null;
+  const results: SteamSearchResult[] = [];
+  for (const item of body?.items ?? []) {
+    const gameId = item.type === 'app' ? steamGameId(Number(item.id)) : null;
+    if (gameId && item.name) results.push({ gameId, name: item.name });
+  }
+  return results.slice(0, MAX_SEARCH_RESULTS);
 }
 
 export async function fetchSteamWork(gameId: string, { translations = true }: { translations?: boolean } = {}): Promise<FetchedWork> {

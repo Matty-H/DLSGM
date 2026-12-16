@@ -9,7 +9,7 @@ vi.mock('electron', () => ({ utilityProcess: { fork: () => { throw new Error('no
 
 import { ArchivePasswordError, archiveVolumes, decodeZipName, firstVolume, gameIdFromName, importArchive, nestedArchive, selectArchives } from '../../src/main/archive-import';
 import { run7z } from '../../src/main/archive-7z';
-import { readInstallInfo } from '../../src/main/release-names';
+import { readInstallInfo, searchNameFromArchive } from '../../src/main/release-names';
 import SevenZip from '7z-wasm';
 
 let root: string;
@@ -385,5 +385,41 @@ describe('selectArchives (sélecteur, glisser-déposer)', () => {
     const orphan = path.join(root, 'RJ01111120.part2.rar');
     fs.writeFileSync(orphan, '');
     expect(selectArchives([orphan])).toEqual({ archives: [orphan], rejected: [] });
+  });
+});
+
+describe('archive sans ID', () => {
+  it("demande l'ID, l'archive restant extraite, et range le jeu sous la réponse", async () => {
+    const askGameId = vi.fn(async () => 'ST4327690');
+    const zip = writeZip('Mon_Jeu-1.0.0.zip', [{ name: 'Game.exe', data: 'x' }]);
+    expect(await importArchive(zip, library, { askGameId })).toEqual({ gameId: 'ST4327690', version: null, dlc: false });
+    expect(askGameId).toHaveBeenCalledWith({ file: 'Mon_Jeu-1.0.0.zip', searchName: 'Mon Jeu' });
+    expect(listTree(path.join(library, 'ST4327690'))).toEqual(['.dlsgm/install.json', 'Game.exe']);
+    expect(fs.existsSync(path.join(library, '.dlsgm-import'))).toBe(false);
+  });
+
+  it("abandon : rien n'est importé ni laissé sur le disque", async () => {
+    const zip = writeZip('jeu.zip', [{ name: 'Game.exe', data: 'x' }]);
+    await expect(importArchive(zip, library, { askGameId: async () => null })).rejects.toThrow(/ID DLsite introuvable/);
+    expect(fs.readdirSync(library)).toEqual([]);
+  });
+
+  it("ne demande rien quand un nom porte l'ID, et n'écrase pas un jeu présent choisi à la main", async () => {
+    const askGameId = vi.fn(async () => 'RJ01234567');
+    await importArchive(writeZip('RJ07777777.zip', [{ name: 'Game.exe', data: 'x' }]), library, { askGameId });
+    expect(askGameId).not.toHaveBeenCalled();
+    fs.mkdirSync(path.join(library, 'RJ01234567'));
+    await expect(importArchive(writeZip('jeu.zip', [{ name: 'Game.exe', data: 'x' }]), library, { askGameId })).rejects.toThrow(/déjà dans la bibliothèque/);
+    expect(listTree(path.join(library, 'RJ01234567'))).toEqual([]);
+  });
+});
+
+describe('searchNameFromArchive', () => {
+  it('garde le titre, sans version, étiquettes, site ni séparateurs', () => {
+    expect(searchNameFromArchive('How_to_Train_Your_Spirit_The_Exorcism_of_a_Busty_Ghost-1.0.0.7z'))
+      .toBe('How to Train Your Spirit The Exorcism of a Busty Ghost');
+    expect(searchNameFromArchive('[SiteName] My Game v1.2 (x).part1.rar')).toBe('My Game (x)');
+    expect(searchNameFromArchive('site.com_My.Game_Ver.1.03.zip')).toBe('My Game');
+    expect(searchNameFromArchive('Persona 5.zip')).toBe('Persona 5');
   });
 });

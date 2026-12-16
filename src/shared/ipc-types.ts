@@ -836,6 +836,24 @@ export interface ArchiveImportResult {
   retryId?: string;
 }
 
+/**
+ * Archive sans ID dans ses noms : main attend la réponse (`answerArchiveId`)
+ * avant de ranger le jeu ou d'abandonner.
+ */
+export interface ArchiveIdRequest {
+  requestId: string;
+  /** Nom de l'archive. */
+  file: string;
+  /** Titre probable du jeu, pour la recherche Steam. */
+  searchName: string;
+}
+
+/** Jeu trouvé sur le magasin Steam : `gameId` est son ID DLSGM (`ST…`). */
+export interface SteamSearchResult {
+  gameId: string;
+  name: string;
+}
+
 /** Origine des fichiers d'un jeu (`<jeu>/.dlsgm/install.json`) : archive importée ou ancien nom du dossier. */
 export interface InstallInfo {
   /** Nom de l'archive ou ancien nom du dossier. */
@@ -1292,6 +1310,12 @@ export interface ElectronAPI {
   trashImportedArchives(importIds: string[]): Promise<TrashArchivesResult>;
   /** Réessaie un import en échec faute de mot de passe ; `remember` l'ajoute aux mots de passe essayés d'office. */
   retryArchiveImport(retryId: string, password: string, remember: boolean): Promise<ArchiveImportResult>;
+  /** Un import n'a trouvé aucun ID : il attend `answerArchiveId`. Renvoie la fonction de désabonnement. */
+  onArchiveIdRequest(callback: (request: ArchiveIdRequest) => void): () => void;
+  /** ID choisi pour l'archive en attente (`RJ…` ou `ST…`) ; null = ne pas l'importer. */
+  answerArchiveId(requestId: string, gameId: string | null): Promise<void>;
+  /** Jeux Steam correspondant à un nom, ou à l'adresse d'une page Steam. */
+  searchSteamGames(term: string): Promise<SteamSearchResult[]>;
   /** Gestionnaire de mots de passe d'archives (essayés automatiquement à chaque import). */
   listArchivePasswords(): Promise<string[]>;
   /** Ajoute un mot de passe au gestionnaire (sans doublon) ; rend la liste à jour. */

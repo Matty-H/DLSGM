@@ -8,7 +8,7 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { execFile, spawn } from 'child_process';
 import Store from './store';
 import { fetchWork } from './dlsite-fetcher';
-import { fetchSteamWork } from './steam-fetcher';
+import { fetchSteamWork, searchSteamGames } from './steam-fetcher';
 import { steamAppId } from '../shared/game-source';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { applyDlsiteProxy, dlsiteFetch, protectProxySettings, testDlsiteConnection } from './dlsite-net';
@@ -2391,6 +2391,34 @@ export function setupIpcHandlers(
   const importedArchives = new Map<string, string[]>();
   // Imports en échec faute de mot de passe, par retryId (même principe : pas de chemin venant du renderer).
   const passwordRetries = new Map<string, string>();
+  // Imports qui attendent l'ID de leur jeu (archive sans ID dans ses noms), par requestId.
+  const idRequests = new Map<string, (gameId: string | null) => void>();
+  /** Pose la question à la fenêtre ; null si elle n'est plus là pour répondre. */
+  const askGameId = (request: { file: string; searchName: string }): Promise<string | null> => {
+    const contents = getWindow()?.webContents;
+    if (!contents) return Promise.resolve(null);
+    const requestId = crypto.randomUUID();
+    return new Promise(resolve => {
+      // Fenêtre fermée ou rechargée : personne ne répondra, l'import est abandonné.
+      const abandon = () => answer(null);
+      const answer = (gameId: string | null) => {
+        idRequests.delete(requestId);
+        contents.removeListener('destroyed', abandon);
+        contents.removeListener('did-navigate', abandon);
+        resolve(gameId);
+      };
+      idRequests.set(requestId, answer);
+      contents.once('destroyed', abandon);
+      contents.once('did-navigate', abandon);
+      contents.send('archive-id-request', { requestId, ...request });
+    });
+  };
+  handle('answer-archive-id', (event: IpcMainInvokeEvent, requestId: string, gameId: string | null) => {
+    if (gameId !== null) assertGameId(gameId);
+    idRequests.get(requestId)?.(gameId);
+  });
+  handle('search-steam-games', (event: IpcMainInvokeEvent, term: unknown) => searchSteamGames(typeof term === 'string' ? term : ''));
+
   /** Met des fichiers à la corbeille (jamais de suppression définitive : récupérable en cas d'erreur). */
   const trashItem = (target: string) => shell.trashItem(target);
   const importOne = async (file: string, destinationFolder: string, position: { index: number; total: number }, password?: string): Promise<ArchiveImportResult> => {
@@ -2411,7 +2439,8 @@ export function setupIpcHandlers(
         password,
         passwords: await archivePasswords(),
         isInLibrary: id => locateGame(roots, id) !== null,
-        onProgress: report
+        onProgress: report,
+        askGameId
       });
       // Le jeu est en place : le renderer rescanne tout de suite, sans attendre les archives suivantes.
       getWindow()?.webContents.send('archive-import-progress', { ...progress, percent: 100, importedGameId: gameId });
