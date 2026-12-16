@@ -20,7 +20,8 @@ import { importLooseFolder,listLooseItems, looseItem, looseItemPaths, replaceGam
 import type { SortableFolder } from '../shared/ipc-types';
 import type { GameComparison, LooseItem, LooseFolderListing,LooseImportResult, LooseReplaceResult } from '../shared/ipc-types';
 import type { GameContentKind } from '../shared/game-content';
-import { steamAppId } from '../shared/game-source';
+import { isCustomId, steamAppId } from '../shared/game-source';
+import { customWork } from './custom-game';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughConfiguredVpn, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
 import { resolveVpnMode } from '../shared/vpn';
@@ -2652,6 +2653,8 @@ export function setupIpcHandlers(
   }));
   handle('preview-game', async (event: IpcMainInvokeEvent, gameId: string): Promise<GamePreview | null> => {
     assertGameId(gameId);
+    // Jeu Custom pas encore en fiche : rien à montrer.
+    if (isCustomId(gameId) && !(await cacheStore.get(gameId))) return null;
     return gamePreview({
       cached: async () => (await cacheStore.get(gameId)) as GameMetadata | undefined,
       cachedCover: () => (fs.existsSync(path.join(getImgCacheDir(), gameId, 'work_image.jpg')) ? `atom://img/${gameId}/work_image.jpg` : null),
@@ -2990,8 +2993,15 @@ export function setupIpcHandlers(
   });
 
   // --- Récupération des métadonnées (japonais + traductions) : DLsite, ou Steam pour un ID `ST…` ---
-  const fetchAnyWork = (gameId: string, options?: { translations?: boolean }) =>
-    steamAppId(gameId) !== null ? fetchSteamWork(gameId, options) : fetchWork(gameId, options);
+  // Jeu Custom (`CU…`) : rien sur le réseau, la fiche est celle saisie à la main.
+  const fetchCustomWork = async (gameId: string) => {
+    const dir = locateGame(await getLibraryRoots(), gameId);
+    return customWork(gameId, (await cacheStore.get(gameId)) as GameMetadata | undefined, dir ? readInstallInfo(dir)?.source : undefined);
+  };
+  const fetchAnyWork = (gameId: string, options?: { translations?: boolean }) => {
+    if (isCustomId(gameId)) return fetchCustomWork(gameId);
+    return steamAppId(gameId) !== null ? fetchSteamWork(gameId, options) : fetchWork(gameId, options);
+  };
 
   handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string, options?: { viaVpn?: boolean }) => {
     assertGameId(gameId);

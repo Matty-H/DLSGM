@@ -46,6 +46,19 @@ export function steamGameIdFromAppIdFile(content: string): string | null {
   return match ? steamGameId(Number(match[1])) : null;
 }
 
+/**
+ * Jeu « Custom » : ni DLsite ni Steam, fiche remplie à la main. Son ID
+ * `CU<9 chiffres>` est tiré au hasard, pas numéroté : deux PC qui se partagent
+ * des jeux ne doivent pas donner le même ID à deux jeux différents.
+ */
+export function isCustomId(id: string): boolean {
+  return /^CU\d{9}$/.test(id);
+}
+
+export function newCustomGameId(random: () => number = Math.random): string {
+  return `CU${String(Math.floor(random() * 1_000_000_000)).padStart(9, '0')}`;
+}
+
 /** Nom du magasin d'où vient la fiche (nom propre, jamais traduit). */
 export const storeName = (gameId: string): 'DLsite' | 'Steam' => (steamAppId(gameId) !== null ? 'Steam' : 'DLsite');
 

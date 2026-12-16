@@ -4,7 +4,7 @@ import { Search, X } from 'lucide-react';
 import type { ArchiveIdRequest, DlsiteSearchResult, SteamSearchResult } from '../../../../shared/ipc-types';
 import CoverThumb from './CoverThumb';
 import DlsiteResults from './DlsiteResults';
-import { steamAppId } from '../../../../shared/game-source';
+import { newCustomGameId, steamAppId } from '../../../../shared/game-source';
 import { isMakerOnly, parseDlsiteId } from '../../lib/archiveId.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
@@ -30,7 +30,7 @@ export interface ArchiveIdDialogProps {
  * Fenêtre `data-nav-scope`/`data-nav-popup` : la manette y reste et B la ferme.
  */
 export default function ArchiveIdDialog({ request, onAnswer, folder = false, pick = false, onSeveralGames, blurAdultContent = true }: ArchiveIdDialogProps) {
-  const [store, setStore] = useState<'dlsite' | 'steam'>(folder ? 'steam' : 'dlsite');
+  const [store, setStore] = useState<'dlsite' | 'steam' | 'custom'>(folder ? 'steam' : 'dlsite');
   // Champ DLsite : un ID, une adresse de page, ou un nom à chercher.
   const [id, setId] = useState(request.searchName);
   const [dlsiteResults, setDlsiteResults] = useState<DlsiteSearchResult[] | null>(null);
@@ -102,7 +102,8 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
         onKeyDown={onKeyDown}
         onSubmit={e => {
           e.preventDefault();
-          if (store === 'steam') search(name);
+          if (store === 'custom') onAnswer(newCustomGameId());
+          else if (store === 'steam') search(name);
           else if (dlsiteId) onAnswer(dlsiteId);
           else if (!isMakerOnly(id)) searchDlsite(id);
         }}
@@ -129,7 +130,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
         )}
 
         <div className="flex gap-2">
-          {(['dlsite', 'steam'] as const).map(value => (
+          {(['dlsite', 'steam', 'custom'] as const).map(value => (
             <button
               key={value}
               type="button"
@@ -137,12 +138,14 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
               aria-pressed={store === value}
               className={`btn flex-1 justify-center ${store === value ? 'btn-primary' : ''}`}
             >
-              {value === 'dlsite' ? 'DLsite' : 'Steam'}
+              {{ dlsite: 'DLsite', steam: 'Steam', custom: 'Custom' }[value]}
             </button>
           ))}
         </div>
 
-        {store === 'dlsite' ? (
+        {store === 'custom' ? (
+          <p className="m-0 text-[13px] text-text-secondary">{t('Ni DLsite ni Steam : rien n’est cherché en ligne. La fiche part du nom actuel et se remplit à la main, avec le crayon de la page du jeu.')}</p>
+        ) : store === 'dlsite' ? (
           <>
             <div className="flex gap-2">
               <input
@@ -220,7 +223,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
           <button type="button" onClick={() => onAnswer(null)} className="btn btn-ghost">
             {folder || pick ? t('Annuler') : t('Ne pas importer')}
           </button>
-          {store === 'dlsite' && dlsiteId && (
+          {(store === 'custom' || (store === 'dlsite' && dlsiteId)) && (
             <button type="submit" className="btn btn-primary">
               {pick ? t('Choisir') : folder ? t('Renommer') : t('Importer')}
             </button>

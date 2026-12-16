@@ -6,7 +6,7 @@ import { categoryLabel, categoryMap } from '../../lib/metadataManager.js';
 import { applyImageEdit, type ImageEditSource } from '../../lib/gameImages.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
-import { storeName } from '../../../../shared/game-source';
+import { isCustomId, storeName } from '../../../../shared/game-source';
 
 /** Convertit une date ISO en format DDMMYYYY pour l'affichage dans le formulaire. */
 function isoToDDMMYYYY(isoString?: string): string {
@@ -46,6 +46,9 @@ const nextDraftId = () => `draft-${++draftIdCounter}`;
 
 export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getSampleImageSrc, allGenres, onCancel, onSave, onRefetch }: ManualEditFormProps) {
   const store = storeName(gameId);
+  // Sans magasin, rien à récupérer, et l'âge (qui décide du flou) se choisit ici.
+  const custom = isCustomId(gameId);
+  const [age, setAge] = useState<string>(gameData.age_category || 'R18');
   const [name, setName] = useState(gameData.work_name || '');
   const [creator, setCreator] = useState(gameData.circle || gameData.author || '');
   const [releaseDate, setReleaseDate] = useState(isoToDDMMYYYY(gameData.release_date));
@@ -122,6 +125,7 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
       author: creator,
       release_date: ddmmToISO(releaseDate),
       category,
+      ...(custom && { age_category: age }),
       writer,
       scenario,
       illustration,
@@ -206,6 +210,21 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
             aria-label={t('Catégorie')}
           />
         </div>
+        {custom && (
+          <div className="flex flex-col gap-2">
+            <label className={labelClass}>{t('Public')}</label>
+            <Select
+              value={age}
+              options={[
+                { value: 'ALL_AGES', label: t('Tout public') },
+                { value: 'R15', label: 'R15' },
+                { value: 'R18', label: 'R18' }
+              ]}
+              onChange={setAge}
+              aria-label={t('Public')}
+            />
+          </div>
+        )}
         <div className="flex flex-col gap-2">
           <label className={labelClass}>{t('Scénariste')}</label>
           <input value={writer} onChange={e => setWriter(e.target.value)} className={inputClass} />
@@ -296,16 +315,18 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
         </div>
         {saveError && <p className="col-span-2 m-0 text-[13px] text-danger">{saveError}</p>}
         <div className="col-span-2 mt-2 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={handleRefetch}
-            disabled={isSaving || isRefetching}
-            className="btn btn-ghost mr-auto"
-            title={t('Remplace les informations et les images par celles de {store}', { store })}
-          >
-            <RefreshCw size={15} strokeWidth={2.25} className={isRefetching ? 'animate-spin' : ''} />
-            {isRefetching ? t('Récupération…') : t('Récupérer depuis {store}', { store })}
-          </button>
+          {!custom && (
+            <button
+              type="button"
+              onClick={handleRefetch}
+              disabled={isSaving || isRefetching}
+              className="btn btn-ghost mr-auto"
+              title={t('Remplace les informations et les images par celles de {store}', { store })}
+            >
+              <RefreshCw size={15} strokeWidth={2.25} className={isRefetching ? 'animate-spin' : ''} />
+              {isRefetching ? t('Récupération…') : t('Récupérer depuis {store}', { store })}
+            </button>
+          )}
           <button type="button" onClick={handleSave} disabled={isSaving || isRefetching} className="btn btn-primary min-w-[140px]">
             {isSaving ? t('Enregistrement…') : t('Enregistrer')}
           </button>

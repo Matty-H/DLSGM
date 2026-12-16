@@ -6,6 +6,7 @@ import { updateCacheEntry } from '../../lib/cacheManager.js';
 import { addToWishlist, describeAddResult } from '../../lib/wishlist.js';
 import { ipcErrorMessage, uninstallLastPatch } from '../../lib/gameTools.js';
 import { misnamedPath } from '../../lib/libraryFolders.js';
+import { isCustomId } from '../../../../shared/game-source';
 import { t } from '../../lib/i18n.js';
 
 export interface LibraryHealthProps {
@@ -233,7 +234,8 @@ export default function LibraryHealth({ nameOf, onOpenGame, onChooseExecutable, 
             </li>
             {report.orphans.map(orphan => (
               <IssueRow key={orphan.gameId} label={`${orphan.gameId} · ${orphan.name}`}>
-                {button(`wish:${orphan.gameId}`, t('Ajouter aux souhaits'), () =>
+                {/* Un jeu Custom n'a pas de magasin où le retrouver. */}
+                {!isCustomId(orphan.gameId) && button(`wish:${orphan.gameId}`, t('Ajouter aux souhaits'), () =>
                   run(`wish:${orphan.gameId}`, async () => describeAddResult(await addToWishlist(orphan.gameId)))
                 )}
               </IssueRow>
