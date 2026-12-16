@@ -1,4 +1,6 @@
-import { net, safeStorage, session } from 'electron';
+import { AsyncLocalStorage } from 'async_hooks';
+import { net, safeStorage, session, type Session } from 'electron';
+import type { VpnMode } from '../shared/vpn';
 import { PASSWORD_MASK, maskProxyUrl, parseProxyUrl, resolveUpstream } from './proxy-config';
 import { startProxyRelay, type ProxyRelay } from './proxy-relay';
 import { tm } from './i18n';
@@ -10,8 +12,10 @@ import { tm } from './i18n';
  * alors que Chromium suit le proxy de la session et nomme la cause
  * (net::ERR_CONNECTION_RESET, net::ERR_PROXY_CONNECTION_FAILED...).
  *
- * Proxy : celui du paramètre `dlsiteProxy` s'il est renseigné (ex: un proxy
- * japonais pour les œuvres restreintes par région), sinon celui du système.
+ * VPN : le service du paramètre `dlsiteProxy` (ex: un proxy japonais pour les
+ * œuvres réservées au Japon), utilisé selon le mode `vpnMode` (shared/vpn.ts).
+ * Deux chemins : la session par défaut (tout DLSGM) et une session à part,
+ * toujours par le VPN, pour les reprises après échec et le bouton « Tester ».
  */
 
 /**
@@ -50,27 +54,91 @@ export function protectProxySettings(value: string | undefined, previousSecret: 
   return { dlsiteProxy: maskProxyUrl(trimmed), dlsiteProxySecret };
 }
 
+/** Session toujours par le VPN (reprises après échec, « Tester »). */
+export const VPN_PARTITION = 'dlsgm-vpn';
+/** Session des téléchargements d'electron-updater (son nom, dans sa bibliothèque). */
+export const UPDATER_PARTITION = 'electron-updater';
+// Port « discard » de la boucle locale : rien n'y écoute, toute requête échoue.
+const BLOCKED_PROXY = 'socks5://127.0.0.1:9';
+// Le réseau local (serveur de dev, traducteur sur une autre machine) ne passe jamais par le VPN.
+const BYPASS = '<local>;10.0.0.0/8;172.16.0.0/12;192.168.0.0/16';
+
+let mode: VpnMode = 'off';
+let vpnConfigured = false;
+
+const vpnSession = () => session.fromPartition(VPN_PARTITION, { cache: false });
+const otherSessions = () => [session.defaultSession, session.fromPartition(UPDATER_PARTITION, { cache: false })];
+
+async function route(target: Session, proxyRules: string | null): Promise<void> {
+  await target.setProxy(proxyRules ? { proxyRules, proxyBypassRules: BYPASS } : { mode: 'system' });
+  // Les connexions déjà ouvertes garderaient l'ancien chemin.
+  await target.closeAllConnections();
+}
+
+/** Au démarrage, avant de connaître les réglages : rien ne sort (un killswitch ne doit pas fuir). */
+export async function blockNetwork(): Promise<void> {
+  for (const target of [...otherSessions(), vpnSession()]) await route(target, BLOCKED_PROXY);
+}
+
 /**
- * Applique le proxy à la session par défaut (utilisée par `net.fetch`).
- * Adresse invalide : ignorée (proxy système) plutôt que de couper tout accès.
+ * Applique le mode et le service VPN. En `killswitch`, une adresse absente,
+ * illisible ou un relais qui ne démarre pas bloquent tout : jamais de repli
+ * en direct. Chromium ne se replie pas non plus quand le proxy ne répond pas.
  */
-export async function applyDlsiteProxy(proxy: string | undefined, secret?: string): Promise<void> {
+export async function applyNetwork(vpnMode: VpnMode, proxy: string | undefined, secret?: string): Promise<void> {
+  mode = vpnMode;
   await relay?.close();
   relay = null;
   const value = (proxy ?? '').trim();
   const parsed = value ? parseProxyUrl(value) : null;
+  let rules: string | null = null;
   if (parsed) {
-    const upstream = resolveUpstream(parsed, decryptSecret(secret));
-    if (upstream) relay = await startProxyRelay(upstream);
-    // <local> : le serveur de dev Vite (localhost) ne passe jamais par le proxy.
-    const proxyRules = relay ? relay.url : `${parsed.scheme}://${parsed.host}:${parsed.port}`;
-    await session.defaultSession.setProxy({ proxyRules, proxyBypassRules: '<local>' });
-  } else {
-    if (value) console.warn('Proxy DLsite invalide, ignoré.');
-    await session.defaultSession.setProxy({ mode: 'system' });
+    try {
+      const upstream = resolveUpstream(parsed, decryptSecret(secret));
+      if (upstream) relay = await startProxyRelay(upstream);
+      rules = relay ? relay.url : `${parsed.scheme}://${parsed.host}:${parsed.port}`;
+    } catch (error) {
+      console.error('Relais VPN impossible :', error);
+      rules = BLOCKED_PROXY;
+    }
+  } else if (value) {
+    console.warn('Adresse du VPN illisible.');
+    rules = BLOCKED_PROXY;
   }
-  // Les connexions déjà ouvertes garderaient l'ancien chemin.
-  await session.defaultSession.closeAllConnections();
+  vpnConfigured = rules !== null;
+  if (vpnMode === 'killswitch') rules ??= BLOCKED_PROXY;
+  for (const target of otherSessions()) await route(target, vpnMode === 'killswitch' ? rules : null);
+  await route(vpnSession(), rules);
+}
+
+const vpnContext = new AsyncLocalStorage<boolean>();
+
+/** Les requêtes faites par `run` (et ce qu'il attend) passent par le VPN. */
+export const throughVpn = <T>(run: () => Promise<T>): Promise<T> => vpnContext.run(true, run);
+
+/** Le VPN ne sert qu'aux reprises : mode « échec » avec un service réglé. */
+export const vpnOnFailure = (): boolean => mode === 'failure' && vpnConfigured;
+
+export const vpnMode = (): VpnMode => mode;
+
+/** En mode « échec », refait par le VPN ce qui a échoué en direct. */
+export async function withVpnFallback<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!vpnOnFailure()) throw error;
+    return throughVpn(run);
+  }
+}
+
+/**
+ * `net.fetch`, ou la session VPN à l'intérieur de `throughVpn`. Sans le cache
+ * HTTP : une réponse gardée ferait croire qu'on a joint le serveur alors que
+ * le VPN est coupé, ou rendrait à une reprise la réponse reçue en direct.
+ */
+export function appFetch(url: string, init?: RequestInit): Promise<Response> {
+  const options: RequestInit = { ...init, cache: 'no-store' };
+  return vpnContext.getStore() ? vpnSession().fetch(url, options) : net.fetch(url, options);
 }
 
 /** Test de l'accès à DLsite avec le proxy enregistré (bouton des paramètres). */
@@ -78,7 +146,8 @@ export async function testDlsiteConnection(): Promise<{ status: number; ms: numb
   const started = Date.now();
   if (relay) relay.lastError = null;
   try {
-    const response = await dlsiteFetch('https://www.dlsite.com/maniax/', { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+    // Toujours par le chemin du VPN, quel que soit le mode : c'est lui qu'on teste.
+    const response = await throughVpn(() => dlsiteFetch('https://www.dlsite.com/maniax/', { method: 'HEAD', signal: AbortSignal.timeout(15000) }));
     return { status: response.status, ms: Date.now() - started };
   } catch (error) {
     // « Identifiants refusés » plutôt que l'erreur SOCKS générique de Chromium.
@@ -89,7 +158,7 @@ export async function testDlsiteConnection(): Promise<{ status: number; ms: numb
 /** `net.fetch` avec une erreur réseau lisible (cause Chromium + URL). */
 export async function dlsiteFetch(url: string, init?: RequestInit): Promise<Response> {
   try {
-    return await net.fetch(url, init);
+    return await appFetch(url, init);
   } catch (error) {
     const message = (error as Error).message || String(error);
     if ((error as Error).name === 'AbortError') throw error;

@@ -70,13 +70,65 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
   }
 }
 
+// Reprises simultanées par le VPN.
+const VPN_CONCURRENCY = 3;
+
+/** Fiche en échec, ou images incomplètes. */
+const isStuck = (entry: GameCacheEntry | undefined): boolean => Boolean(entry && (entry.fetchFailed || entry.imagesComplete !== true));
+
+async function retryOneThroughVpn(gameId: string): Promise<void> {
+  const entry = (await loadCache())[gameId];
+  if (!entry || !isStuck(entry)) return;
+  let metadata = entry;
+  if (entry.fetchFailed) {
+    try {
+      const data = await window.electronAPI.fetchGameMetadata(gameId, { viaVpn: true });
+      // Fusion : ce que la fiche en échec portait (temps de jeu, note...) reste.
+      await updateCacheEntry(gameId, { ...data, fetchFailed: false, error: undefined, imagesComplete: false, addedDate: entry.addedDate || new Date().toISOString() });
+      metadata = data as GameCacheEntry;
+    } catch (error) {
+      await updateCacheEntry(gameId, { failedThroughVpn: true, error: ipcMessage(error), lastFetchAttempt: new Date().toISOString() });
+      return;
+    }
+  }
+  let imagesComplete = false;
+  try {
+    imagesComplete = await window.electronAPI.downloadGameImages(gameId, metadata, { viaVpn: true });
+  } catch (error) {
+    console.error(`Images de ${gameId} non téléchargées par le VPN :`, error);
+  }
+  await updateCacheEntry(gameId, { imagesComplete, failedThroughVpn: !imagesComplete });
+}
+
+/**
+ * Mode VPN « en cas d'échec » : dès qu'un jeu a échoué en direct sans avoir
+ * encore été essayé par le VPN, **tous** les jeux en échec ou aux images
+ * incomplètes repartent en une seule fois par le VPN. Ceux qui échouent même
+ * ainsi sont notés (`failedThroughVpn`) et ne relancent plus rien à eux seuls.
+ */
+export async function retryFailedThroughVpn(gameIds: string[], onChanged?: (gameId: string) => void | Promise<void>): Promise<void> {
+  const cache = await loadCache();
+  const stuck = gameIds.filter(gameId => isStuck(cache[gameId]));
+  if (!stuck.some(gameId => !cache[gameId].failedThroughVpn)) return;
+  if (!(await window.electronAPI.prepareVpnRetry())) return;
+
+  const queue = [...stuck];
+  const worker = async () => {
+    for (let gameId = queue.shift(); gameId !== undefined; gameId = queue.shift()) {
+      await retryOneThroughVpn(gameId);
+      await onChanged?.(gameId);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(VPN_CONCURRENCY, queue.length) }, worker));
+}
+
 /**
  * Met à jour une fiche existante depuis DLsite (fusion des champs DLsite,
  * images et données personnelles intactes). Lève une erreur si le fetch
  * échoue ; rien n'est alors modifié.
  */
-export async function updateEntryMetadata(gameId: string): Promise<boolean> {
-  const { work_image: _cover, sample_images: _samples, ...metadata } = await window.electronAPI.fetchGameMetadata(gameId);
+export async function updateEntryMetadata(gameId: string, options?: { viaVpn?: boolean }): Promise<boolean> {
+  const { work_image: _cover, sample_images: _samples, ...metadata } = await window.electronAPI.fetchGameMetadata(gameId, ...(options ? [options] : []));
   return updateCacheEntry(gameId, metadata);
 }
 
@@ -94,7 +146,12 @@ export async function updateEntryMetadata(gameId: string): Promise<boolean> {
  * seront retentées au prochain scan).
  */
 export async function refetchGameMetadata(gameId: string): Promise<boolean> {
-  const data = await window.electronAPI.fetchGameMetadata(gameId);
+  let viaVpn = false;
+  const data = await window.electronAPI.fetchGameMetadata(gameId).catch(async error => {
+    if (!(await window.electronAPI.prepareVpnRetry())) throw error;
+    viaVpn = true;
+    return window.electronAPI.fetchGameMetadata(gameId, { viaVpn });
+  });
 
   // imagesComplete à false d'abord : si l'app s'arrête pendant le
   // téléchargement, le scan suivant reprendra les images.
@@ -103,7 +160,7 @@ export async function refetchGameMetadata(gameId: string): Promise<boolean> {
 
   let imagesComplete = false;
   try {
-    imagesComplete = await window.electronAPI.downloadGameImages(gameId, data, { overwrite: true });
+    imagesComplete = await window.electronAPI.downloadGameImages(gameId, data, { overwrite: true, viaVpn });
   } catch (imgError) {
     console.error(`Erreur lors du téléchargement des images pour ${gameId}:`, imgError);
   }
@@ -181,6 +238,20 @@ export async function updateAllMetadata(
     }
   };
   await Promise.all(Array.from({ length: Math.min(BULK_CONCURRENCY, ids.length) }, worker));
+
+  // Mode VPN « en cas d'échec » : les échecs repartent ensemble par le VPN.
+  if (result.failed.length > 0 && !result.cancelled && (await window.electronAPI.prepareVpnRetry())) {
+    const failures = result.failed;
+    result.failed = [];
+    for (const failure of failures) {
+      try {
+        if (await updateEntryMetadata(failure.gameId, { viaVpn: true })) result.updated.push(failure.gameId);
+      } catch (error) {
+        result.failed.push({ gameId: failure.gameId, error: ipcMessage(error) });
+      }
+    }
+    await retryFailedThroughVpn(result.skipped);
+  }
 
   return result;
 }

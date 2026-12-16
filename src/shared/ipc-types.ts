@@ -1,6 +1,7 @@
 import type { ActiveTheme, CustomTheme } from './themes';
 import type { OsPlatform } from './platforms';
 import type { GamePageLayout } from './game-page-layout';
+import type { VpnMode } from './vpn';
 
 /** Déplacement de la bibliothèque (src/main/library-move.ts). */
 export interface LibraryMovePlan {
@@ -64,6 +65,8 @@ export interface AppSettings {
    * vide = proxy système. Voir src/main/dlsite-net.ts.
    */
   dlsiteProxy: string;
+  /** Usage de ce VPN (src/shared/vpn.ts) ; absent : voir `resolveVpnMode`. */
+  vpnMode?: VpnMode;
   /**
    * Mot de passe du proxy, chiffré (safeStorage) — dans `dlsiteProxy`, il est
    * remplacé par "********". Géré par main seul (voir dlsite-net.ts).
@@ -1272,7 +1275,7 @@ export interface ElectronAPI {
    * Télécharge les images manquantes ; avec `overwrite`, retélécharge aussi
    * celles présentes (fetch forcé) et supprime les échantillons en trop.
    */
-  downloadGameImages(gameId: string, metadata: GameMetadata, options?: { overwrite?: boolean }): Promise<boolean>;
+  downloadGameImages(gameId: string, metadata: GameMetadata, options?: { overwrite?: boolean; viaVpn?: boolean }): Promise<boolean>;
   resetImageCache(): Promise<void>;
   /** Applique les modifications d'images de l'édition manuelle (couverture + échantillons). */
   applyGameImages(gameId: string, plan: GameImagesPlan): Promise<boolean>;
@@ -1391,7 +1394,10 @@ export interface ElectronAPI {
   // Récupération des métadonnées DLsite : en japonais (langue de référence),
   // plus les traductions anglaises ; les genres traduits enrichissent le
   // dictionnaire des tags côté main.
-  fetchGameMetadata(gameId: string): Promise<GameMetadata>;
+  /** `viaVpn` (mode « échec » seulement) : par le VPN. */
+  fetchGameMetadata(gameId: string, options?: { viaVpn?: boolean }): Promise<GameMetadata>;
+  /** Vrai en mode « échec » si le VPN répond : les reprises peuvent passer par lui. */
+  prepareVpnRetry(): Promise<boolean>;
 
   // Dictionnaire des tags JP → EN (voir src/main/genre-translations.ts)
   getGenreTranslations(): Promise<GenreTranslations>;

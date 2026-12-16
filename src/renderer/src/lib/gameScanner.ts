@@ -1,4 +1,4 @@
-import { fetchGameMetadata, retryMissingImages } from './dataFetcher.js';
+import { fetchGameMetadata, retryFailedThroughVpn, retryMissingImages } from './dataFetcher.js';
 import { loadCache } from './cacheManager.js';
 
 /**
@@ -102,6 +102,12 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
     await retryMissingImages(gameId);
     await changed(gameId);
   });
+  // Après tout le reste, pour ne faire qu'une reprise groupée par le VPN.
+  try {
+    await retryFailedThroughVpn(gameFolders, changed);
+  } catch (error) {
+    console.error('Reprise par le VPN impossible :', error);
+  }
 
   return { status: 'ok', gameFolders };
 }

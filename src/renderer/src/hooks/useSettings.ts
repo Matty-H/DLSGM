@@ -16,6 +16,7 @@ export interface AppSettings {
   startFullscreen: boolean;
   lanSharePort: number;
   dlsiteProxy: string;
+  vpnMode?: import('../../../shared/vpn').VpnMode;
   collections: GameCollection[];
   homeShelves: Record<string, HomeShelfPrefs>;
   hideCompleted: boolean;

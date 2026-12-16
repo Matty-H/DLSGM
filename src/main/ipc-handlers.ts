@@ -11,7 +11,8 @@ import { fetchWork } from './dlsite-fetcher';
 import { fetchSteamWork, searchSteamGames } from './steam-fetcher';
 import { steamAppId } from '../shared/game-source';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
-import { applyDlsiteProxy, dlsiteFetch, protectProxySettings, testDlsiteConnection } from './dlsite-net';
+import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
+import { resolveVpnMode } from '../shared/vpn';
 import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
 import { boxFileRoot, boxNameFor, deleteGameBox, ensureGameBox, findSandboxieDir, sandboxedCommand, sandboxedPathFor } from './sandboxie';
 import { createSaveBackup, deleteSaveBackup, listSaveBackups, restoreSaveBackup } from './save-backups';
@@ -2035,7 +2036,7 @@ export function setupIpcHandlers(
         }
       }, 150);
     }
-    await applyDlsiteProxy(proxy.dlsiteProxy, proxy.dlsiteProxySecret);
+    await applyNetwork(resolveVpnMode(newSettings.vpnMode, proxy.dlsiteProxy), proxy.dlsiteProxy, proxy.dlsiteProxySecret);
     await applyAutoClickerSettings();
     await applyPixelTriggerSettings();
     await applyMacroSettings();
@@ -2630,8 +2631,24 @@ export function setupIpcHandlers(
   });
 
   handle('test-dlsite-connection', () => testDlsiteConnection());
-  // Même pile réseau que DLsite (net.fetch) : l'IP publique affichée est celle que DLsite verra.
-  handle('check-ip', () => checkIp((url, init) => net.fetch(url, init)));
+  // VPN activé : l'IP publique affichée est celle vue à travers lui.
+  handle('check-ip', () => {
+    const check = () => checkIp((url, init) => appFetch(url, init));
+    return vpnMode() === 'off' ? check() : throughVpn(check);
+  });
+
+  // Mode « échec » : reprise possible seulement si le VPN répond (sinon rien
+  // ne doit être noté « en échec même par le VPN »).
+  handle('prepare-vpn-retry', async () => {
+    if (!vpnOnFailure()) return false;
+    try {
+      await testDlsiteConnection();
+      return true;
+    } catch (error) {
+      console.error('VPN indisponible, pas de reprise :', error);
+      return false;
+    }
+  });
 
   // --- VPN Private Internet Access ---
   handle('get-pia-status', () => pia.status());
@@ -2753,9 +2770,10 @@ export function setupIpcHandlers(
   const fetchAnyWork = (gameId: string, options?: { translations?: boolean }) =>
     steamAppId(gameId) !== null ? fetchSteamWork(gameId, options) : fetchWork(gameId, options);
 
-  handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string) => {
+  handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string, options?: { viaVpn?: boolean }) => {
     assertGameId(gameId);
-    const { metadata, genreTranslations: learned } = await fetchAnyWork(gameId);
+    const fetchIt = () => fetchAnyWork(gameId);
+    const { metadata, genreTranslations: learned } = await (options?.viaVpn && vpnOnFailure() ? throughVpn(fetchIt) : fetchIt());
     await genreTranslations.learn(learned);
     return metadata;
   });
@@ -2938,7 +2956,7 @@ export function setupIpcHandlers(
   // Chaque fichier n'est remplacé qu'une fois le nouveau complet (`.part`
   // renommé par-dessus), donc un échec garde l'ancienne image ; les
   // échantillons en trop ne sont supprimés que si tout a réussi.
-  handle('download-game-images', async (event: IpcMainInvokeEvent, gameId: string, metadata: GameMetadata, options?: { overwrite?: boolean }) => {
+  handle('download-game-images', async (event: IpcMainInvokeEvent, gameId: string, metadata: GameMetadata, options?: { overwrite?: boolean; viaVpn?: boolean }) => {
     assertGameId(gameId);
     const overwrite = options?.overwrite === true;
     const fetchImage = async (url: string, outputPath: string): Promise<boolean> => {
@@ -2951,40 +2969,43 @@ export function setupIpcHandlers(
         return false;
       }
     };
-    const gameDir = path.join(getImgCacheDir(), gameId);
-    if (!fs.existsSync(gameDir)) {
-      fs.mkdirSync(gameDir, { recursive: true });
-    }
+    const downloadAll = async () => {
+      const gameDir = path.join(getImgCacheDir(), gameId);
+      if (!fs.existsSync(gameDir)) {
+        fs.mkdirSync(gameDir, { recursive: true });
+      }
 
-    let allSucceeded = true;
+      let allSucceeded = true;
 
-    // 'manual' = jaquette choisie par l'utilisateur (apply-game-images) : rien
-    // à télécharger, et la retenter à chaque scan échouerait indéfiniment.
-    if (metadata.work_image && metadata.work_image !== MANUAL_IMAGE) {
-      const url = metadata.work_image.startsWith('http') ? metadata.work_image : `https:${metadata.work_image}`;
-      const ok = await fetchImage(url, path.join(gameDir, 'work_image.jpg'));
-      allSucceeded = allSucceeded && ok;
-    }
-
-    if (metadata.sample_images && Array.isArray(metadata.sample_images)) {
-      for (let i = 0; i < metadata.sample_images.length; i++) {
-        // Échantillon ajouté à la main : rien à télécharger.
-        if (metadata.sample_images[i] === MANUAL_IMAGE) continue;
-        const url = metadata.sample_images[i].startsWith('http') ? metadata.sample_images[i] : `https:${metadata.sample_images[i]}`;
-        const ok = await fetchImage(url, path.join(gameDir, `sample_${i + 1}.jpg`));
+      // 'manual' = jaquette choisie par l'utilisateur (apply-game-images) : rien
+      // à télécharger, et la retenter à chaque scan échouerait indéfiniment.
+      if (metadata.work_image && metadata.work_image !== MANUAL_IMAGE) {
+        const url = metadata.work_image.startsWith('http') ? metadata.work_image : `https:${metadata.work_image}`;
+        const ok = await fetchImage(url, path.join(gameDir, 'work_image.jpg'));
         allSucceeded = allSucceeded && ok;
       }
-    }
 
-    if (overwrite && allSucceeded) {
-      const count = metadata.sample_images?.length ?? 0;
-      for (const file of fs.readdirSync(gameDir)) {
-        const match = /^sample_(\d+)\.jpg$/.exec(file);
-        if (match && Number(match[1]) > count) fs.rmSync(path.join(gameDir, file), { force: true });
+      if (metadata.sample_images && Array.isArray(metadata.sample_images)) {
+        for (let i = 0; i < metadata.sample_images.length; i++) {
+          // Échantillon ajouté à la main : rien à télécharger.
+          if (metadata.sample_images[i] === MANUAL_IMAGE) continue;
+          const url = metadata.sample_images[i].startsWith('http') ? metadata.sample_images[i] : `https:${metadata.sample_images[i]}`;
+          const ok = await fetchImage(url, path.join(gameDir, `sample_${i + 1}.jpg`));
+          allSucceeded = allSucceeded && ok;
+        }
       }
-    }
 
-    return allSucceeded;
+      if (overwrite && allSucceeded) {
+        const count = metadata.sample_images?.length ?? 0;
+        for (const file of fs.readdirSync(gameDir)) {
+          const match = /^sample_(\d+)\.jpg$/.exec(file);
+          if (match && Number(match[1]) > count) fs.rmSync(path.join(gameDir, file), { force: true });
+        }
+      }
+
+      return allSucceeded;
+    };
+    return options?.viaVpn && vpnOnFailure() ? throughVpn(downloadAll) : downloadAll();
   });
 
   // --- Liste de souhaits ---
@@ -2992,7 +3013,7 @@ export function setupIpcHandlers(
     store: wishlistStore,
     getDestinationFolder: async () => (await getSettings()).destinationFolder,
     isInLibrary: isGameInLibrary,
-    fetchMetadata: async gameId => (await fetchAnyWork(gameId, { translations: false })).metadata,
+    fetchMetadata: async gameId => (await withVpnFallback(() => fetchAnyWork(gameId, { translations: false }))).metadata,
 
     downloadImage: download,
     coverDir: () => path.join(getImgCacheDir(), '_wishlist')
@@ -3016,11 +3037,12 @@ export function setupIpcHandlers(
   // --- Cercles suivis : annonces et nouveautés (vérification espacée, une fois par jour) ---
   const followedCircles = new FollowedCircles({
     store: followedCirclesStore,
-    fetchHtml: async url => {
-      const response = await dlsiteFetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    }
+    fetchHtml: url =>
+      withVpnFallback(async () => {
+        const response = await dlsiteFetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.text();
+      })
   });
   // Vérification en cours : un nouvel appel attend la même au lieu de rendre la main tout de suite.
   let circlesCheck: Promise<void> | null = null;

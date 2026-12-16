@@ -7,7 +7,8 @@ import { PROFILE_MIGRATIONS, runMigrations } from './migrations';
 import { holdStores } from './store';
 import { finishPendingInstall } from './updater';
 import { setupIpcHandlers, setupLockScreenHandlers, setLockSession, seedDecoyProfile, getImgCacheDir, getSettings, isInside, shutdownLanShare, shutdownVpn, isVpnActive, shutdownInGameTools, togglePanic, captureFilePath, runStartupUpdateCheck } from './ipc-handlers';
-import { applyDlsiteProxy } from './dlsite-net';
+import { applyNetwork, blockNetwork } from './dlsite-net';
+import { resolveVpnMode } from '../shared/vpn';
 import { hideInsteadOfClose, setTrayEnabled, setTrayIcon } from './tray';
 import { initTheme, onThemeIcon } from './theme';
 import { isAppUrl } from './ipc-guard';
@@ -252,6 +253,8 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(filePath).toString());
   });
 
+  // Rien ne sort avant que le mode VPN soit connu et appliqué (plus bas).
+  await blockNetwork().catch(error => console.error('Blocage du réseau au démarrage impossible :', error));
   const getWindow = () => mainWindow;
   onThemeIcon(setTrayIcon);
   setupIpcHandlers(getWindow, settings => setTrayEnabled(Boolean(settings.closeToTray), getWindow), {
@@ -260,13 +263,13 @@ app.whenReady().then(async () => {
     isAppUrl: url => isAppUrl(url, RENDERER_INDEX, DEV_SERVER_URL)
   });
   if (lock && decoyIsNew) await seedDecoyProfile(lock).catch(error => console.error('Préparation du profil leurre impossible :', error));
-  // Proxy DLsite avant tout fetch (le premier scan part dès le chargement).
+  // VPN avant tout fetch (le premier scan part dès le chargement).
   await getSettings()
     .then(async settings => {
       setMainLanguage(settings.uiLanguage);
       initTheme(settings.theme, settings.customThemes);
       setTrayEnabled(Boolean(settings.closeToTray), getWindow);
-      await applyDlsiteProxy(settings.dlsiteProxy, settings.dlsiteProxySecret);
+      await applyNetwork(resolveVpnMode(settings.vpnMode, settings.dlsiteProxy), settings.dlsiteProxy, settings.dlsiteProxySecret);
     })
     .catch(error => console.error('Application des paramètres au démarrage impossible:', error));
   // Mise à jour encore en cours d'installation (DLSGM relancé juste après sa

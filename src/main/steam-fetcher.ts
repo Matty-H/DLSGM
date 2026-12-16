@@ -1,9 +1,9 @@
-import { net } from 'electron';
 import * as cheerio from 'cheerio';
 import type { GameMetadata, SteamSearchResult } from '../shared/ipc-types';
 import { steamAppId, steamGameId } from '../shared/game-source';
 import type { FetchedWork } from './dlsite-fetcher';
 import { tm } from './i18n';
+import { appFetch } from './dlsite-net';
 
 /**
  * Fiche d'un jeu présent sur Steam mais acheté ailleurs (ID `ST<numéro>`),
@@ -13,7 +13,7 @@ import { tm } from './i18n';
  * (titre, développeur, genres appariés par identifiant Steam) et son échec
  * n'empêche pas le fetch.
  *
- * Par `net.fetch` (pile réseau de Chromium), comme DLsite : même proxy.
+ * Par `appFetch` (pile réseau de Chromium), comme DLsite : même VPN.
  */
 
 const REQUEST_TIMEOUT_MS = 30000;
@@ -175,7 +175,7 @@ export function buildSteamWork(gameId: string, ja: SteamAppData, en: SteamAppDat
 
 async function steamFetch(url: string, init?: RequestInit): Promise<Response> {
   try {
-    return await net.fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return await appFetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch (error) {
     throw new Error(tm('Connexion à Steam impossible ({error}).', { error: (error as Error).message || String(error) }));
   }

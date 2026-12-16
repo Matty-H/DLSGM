@@ -139,7 +139,8 @@ const electronAPI: ElectronAPI = {
   clearGameSandbox: (gameId) => ipcRenderer.invoke('clear-game-sandbox', gameId),
 
   // Récupération des métadonnées DLsite
-  fetchGameMetadata: (gameId) => ipcRenderer.invoke('fetch-game-metadata', gameId),
+  fetchGameMetadata: (gameId, options) => ipcRenderer.invoke('fetch-game-metadata', gameId, options),
+  prepareVpnRetry: () => ipcRenderer.invoke('prepare-vpn-retry'),
   getGenreTranslations: () => ipcRenderer.invoke('get-genre-translations'),
   setGenreTranslation: (japanese, english) => ipcRenderer.invoke('set-genre-translation', japanese, english),
 

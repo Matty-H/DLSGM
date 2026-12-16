@@ -17,7 +17,8 @@ function installElectronApi(fetchImpl: (gameId: string) => Promise<Record<string
       cache[gameId] = { ...cache[gameId], ...patch };
       return true;
     }),
-    fetchGameMetadata: vi.fn(fetchImpl)
+    fetchGameMetadata: vi.fn(fetchImpl),
+    prepareVpnRetry: vi.fn(async () => false)
   };
   (globalThis as unknown as { window: unknown }).window = { electronAPI: api };
   return api;

@@ -11,6 +11,7 @@ import SuperPanicSettings from '../SuperPanicSettings/SuperPanicSettings';
 import AppLockSettings from '../AppLockSettings/AppLockSettings';
 import LibraryMove from '../LibraryMove/LibraryMove';
 import LibraryHealth from '../LibraryHealth/LibraryHealth';
+import { resolveVpnMode, type VpnMode } from '../../../../shared/vpn';
 import { addExtraFolder } from '../../lib/libraryFolders.js';
 import { DEFAULT_SUPER_PANIC_SETTINGS } from '../../lib/superPanic.js';
 import type { GenreNames, GenreTranslations } from '../../lib/genreNames.js';
@@ -331,6 +332,8 @@ export default function SettingsScreen({
   const [steamCardRatio, setSteamCardRatio] = useState(settings.steamCardRatio !== false);
   const [sandboxLaunch, setSandboxLaunch] = useState(settings.sandboxLaunch);
   const [startFullscreen, setStartFullscreen] = useState(settings.startFullscreen);
+  const storedVpnMode = resolveVpnMode(settings.vpnMode, settings.dlsiteProxy);
+  const [vpnMode, setVpnMode] = useState<VpnMode>(storedVpnMode);
   const storedProxyForm = useMemo(() => parseProxyForm(settings.dlsiteProxy ?? ''), [settings.dlsiteProxy]);
   const [proxyForm, setProxyForm] = useState<ProxyFormValue>(storedProxyForm ?? EMPTY_PROXY_FORM);
   const [proxyTest, setProxyTest] = useState<string | null>(null);
@@ -388,6 +391,7 @@ export default function SettingsScreen({
     setSandboxLaunch(settings.sandboxLaunch);
     setStartFullscreen(settings.startFullscreen);
     setProxyForm(parseProxyForm(settings.dlsiteProxy ?? '') ?? EMPTY_PROXY_FORM);
+    setVpnMode(resolveVpnMode(settings.vpnMode, settings.dlsiteProxy));
     setCollections(settings.collections ?? []);
     setHomeShelves(settings.homeShelves ?? {});
     setAutoClicker(settings.autoClicker);
@@ -470,7 +474,8 @@ export default function SettingsScreen({
 
   const dlsiteProxy = buildProxyUrl(proxyForm, storedProxyForm?.username);
   const proxyError = proxyFormError(proxyForm);
-  const proxyValid = proxyError === null;
+  const vpnModeError = vpnMode !== 'off' && proxyForm.type === '' ? t('Choisis un service VPN ci-dessous, ou le mode Désactivé.') : null;
+  const proxyValid = proxyError === null && vpnModeError === null;
   const proxyDirty = dlsiteProxy !== (settings.dlsiteProxy ?? '').trim();
 
   const clickerDirty = JSON.stringify(autoClicker) !== JSON.stringify(settings.autoClicker);
@@ -490,6 +495,7 @@ export default function SettingsScreen({
     sandboxLaunch !== settings.sandboxLaunch ||
     startFullscreen !== settings.startFullscreen ||
     proxyDirty ||
+    vpnMode !== storedVpnMode ||
     autoBackupSaves !== settings.autoBackupSaves ||
     closeToTray !== settings.closeToTray ||
     autoTrashArchives !== (settings.autoTrashImportedArchives === true) ||
@@ -535,6 +541,7 @@ export default function SettingsScreen({
       sandboxLaunch,
       startFullscreen,
       dlsiteProxy,
+      vpnMode,
       collections: collections.map(c => ({ ...c, name: c.name.trim().replace(/\s+/g, ' ') })),
       homeShelves,
       autoClicker,
@@ -756,12 +763,41 @@ export default function SettingsScreen({
             <SettingRow
               label={
                 <>
+                  {t('Mode VPN')} <WipBadge />
+                </>
+              }
+              description={
+                <>
+                  {vpnMode === 'off' && t('DLSGM utilise le réseau de Windows. Le service réglé ci-dessous est gardé sans être utilisé.')}
+                  {vpnMode === 'failure' && t("Tout passe en direct. Dès qu'une fiche ou des images échouent, toutes celles en échec ou incomplètes sont reprises en une fois par le VPN.")}
+                  {vpnMode === 'killswitch' && t('Tout le réseau de DLSGM passe par le VPN, et rien ne passe s’il ne répond pas. Les jeux, le navigateur et les autres applications ne sont pas concernés.')}
+                  {vpnModeError && <span className="mt-1 block text-danger">{vpnModeError}</span>}
+                </>
+              }
+            >
+              <div className="seg" role="group" aria-label={t('Mode VPN')}>
+                {(
+                  [
+                    ['off', t('Désactivé')],
+                    ['failure', t("En cas d'échec")],
+                    ['killswitch', t('Killswitch')]
+                  ] as const
+                ).map(([value, label]) => (
+                  <button key={value} type="button" className="seg-opt" aria-pressed={vpnMode === value} onClick={() => setVpnMode(value)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+            <SettingRow
+              label={
+                <>
                   {t('VPN pour DLsite')} <WipBadge />
                 </>
               }
               description={
                 <>
-                  {t("Pour les œuvres réservées au Japon : DLSGM seul passe par ce service, pour les fiches et les images. Aucun : réseau de Windows (VPN allumé sur la machine compris). Le mot de passe est chiffré (Windows) et ne s'affiche plus ensuite.")}
+                  {t("Le service utilisé selon le mode ci-dessus, par DLSGM seul (ex : un VPN japonais pour les œuvres réservées au Japon). Le mot de passe est chiffré (Windows) et ne s'affiche plus ensuite.")}
                   {storedProxyForm === null && (
                     <span className="mt-1 block text-danger">{t('Adresse enregistrée illisible : {address}', { address: settings.dlsiteProxy })}</span>
                   )}
