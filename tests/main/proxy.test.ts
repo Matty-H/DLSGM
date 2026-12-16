@@ -191,3 +191,22 @@ describe('relais proxy', () => {
     expect(await socksRequest(relay.url, 'localhost', targetPort, 'ping')).toEqual({ reply: 0, body: 'pong:ping' });
   });
 });
+
+describe('refus du proxy amont', () => {
+  it('est retenu pour être affiché', async () => {
+    const upstream = net.createServer(socket => socket.once('data', () => socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n')));
+    await new Promise<void>(done => upstream.listen(0, '127.0.0.1', done));
+    const relay = await startProxyRelay({ scheme: 'http', host: '127.0.0.1', port: (upstream.address() as net.AddressInfo).port, username: 'u', password: 'p' });
+    const client = net.connect({ host: '127.0.0.1', port: Number(new URL(relay.url).port) });
+    // Salut SOCKS5 puis CONNECT vers un nom.
+    client.write(Buffer.from([5, 1, 0]));
+    await new Promise(done => client.once('data', done));
+    client.write(Buffer.concat([Buffer.from([5, 1, 0, 3, 3]), Buffer.from('a.b'), Buffer.from([1, 187])]));
+    await new Promise(done => client.once('data', done));
+    expect(relay.lastError?.message).toContain('407');
+    client.destroy();
+    await relay.close();
+    upstream.close();
+  });
+});
+

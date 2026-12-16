@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listTree, makeTempDir, removeTempDir } from '../helpers';
-import { findMisnamedFolders, renameMisnamedFolders } from '../../src/main/folder-rename';
+import { findMisnamedFolders, findUnidentifiedFolders, identifyFolder, renameMisnamedFolders } from '../../src/main/folder-rename';
 import { steamAppId, steamGameId, steamGameIdFromAppIdFile, storePageUrl } from '../../src/shared/game-source';
 import { isAddressOnlyText, isSiteFileName, mergeReleaseNames, parseReleaseName, passwordsFromArchiveName, siteNames, passwordsFromFolder, passwordsFromText, readInstallInfo, writeInstallInfo } from '../../src/main/release-names';
 
@@ -196,5 +196,34 @@ describe('jeux Steam achetés ailleurs', () => {
     expect(steamGameIdFromAppIdFile('12 34')).toBeNull();
     expect(storePageUrl('ST000440')).toBe('https://store.steampowered.com/app/440/');
     expect(storePageUrl('RJ01234567')).toBe('https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html');
+  });
+});
+
+describe('dossiers non identifiés', () => {
+  it('liste les dossiers avec un exécutable que ni leur nom ni steam_appid.txt n’identifient', () => {
+    mkdir('Super Game v1.2');
+    mkdir('[RJ01234567] Titre');
+    mkdir('RJ07654321');
+    mkdir('Avec appid');
+    fs.writeFileSync(path.join(library, 'Avec appid', 'steam_appid.txt'), '440');
+    mkdir('Sans exe', 'note.txt');
+    mkdir('.dlsgm-import');
+    expect(findUnidentifiedFolders(library)).toEqual([{ folder: 'Super Game v1.2', root: library, searchName: 'Super Game' }]);
+  });
+
+  it('renomme en l’ID choisi et garde l’ancien nom', () => {
+    mkdir('Super Game v1.2');
+    expect(identifyFolder(library, 'Super Game v1.2', 'ST000440')).toEqual({ folder: 'Super Game v1.2', gameId: 'ST000440' });
+    expect(readInstallInfo(path.join(library, 'ST000440'))).toMatchObject({ source: 'Super Game v1.2', version: '1.2' });
+  });
+
+  it('n’écrase jamais un jeu, et refuse ID ou dossier invalides', () => {
+    mkdir('A');
+    mkdir('ST000440');
+    expect(identifyFolder(library, 'A', 'ST000440').error).toBeTruthy();
+    expect(identifyFolder(library, 'A', 'ST000441', ['ST000441']).error).toBeTruthy();
+    expect(identifyFolder(library, 'A', '..\\x').error).toBeTruthy();
+    expect(identifyFolder(library, '..', 'ST000442').error).toBeTruthy();
+    expect(fs.existsSync(path.join(library, 'A'))).toBe(true);
   });
 });

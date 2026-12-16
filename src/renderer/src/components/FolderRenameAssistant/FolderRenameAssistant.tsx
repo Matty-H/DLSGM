@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, FolderPen, TriangleAlert, X } from 'lucide-react';
-import type { FolderRenameResult, MisnamedFolder } from '../../../../shared/ipc-types';
+import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../../../../shared/ipc-types';
 import { releaseLabel } from '../../lib/releaseInfo.js';
 import { isAllSteam, misnamedPath } from '../../lib/libraryFolders.js';
 import { t } from '../../lib/i18n.js';
+import ArchiveIdDialog from '../ArchiveIdDialog/ArchiveIdDialog';
 
 export interface FolderRenameAssistantProps {
   folders: MisnamedFolder[];
   results: FolderRenameResult[] | null;
   busy: boolean;
   onRename: (folders: string[]) => void;
+  /** Dossiers de jeux que rien n'identifie. */
+  unidentified: UnidentifiedFolder[];
+  onIdentify: (folder: UnidentifiedFolder, gameId: string) => void;
   onDismiss: () => void;
   onDismissResults: () => void;
 }
@@ -34,7 +38,10 @@ function renameHeader(folders: MisnamedFolder[]): string {
  * nommés exactement d'après lui, cochés par défaut (sauf conflit), renommés
  * en un clic. Les conflits sont montrés mais jamais renommés.
  */
-export default function FolderRenameAssistant({ folders, results, busy, onRename, onDismiss, onDismissResults }: FolderRenameAssistantProps) {
+export default function FolderRenameAssistant({ folders, results, busy, onRename, unidentified, onIdentify, onDismiss, onDismissResults }: FolderRenameAssistantProps) {
+  // Liste repliée : des dossiers qui ne sont pas des jeux peuvent y rester.
+  const [showUnidentified, setShowUnidentified] = useState(false);
+  const [identifying, setIdentifying] = useState<UnidentifiedFolder | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const renamable = folders.filter(f => !f.conflict);
 
@@ -43,7 +50,7 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
     setSelected(new Set(folders.filter(f => !f.conflict).map(misnamedPath)));
   }, [folders]);
 
-  if (folders.length === 0 && !results) return null;
+  if (folders.length === 0 && unidentified.length === 0 && !results) return null;
 
   const toggle = (folder: string) =>
     setSelected(prev => {
@@ -66,8 +73,15 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
                 <span className="block text-text-secondary">{t("Les dossiers marqués Steam n'ont pas d'ID DLsite : reconnus à leur fichier steam_appid.txt, ils sont renommés « ST » + numéro Steam et leur fiche vient de Steam.")}</span>
               )}
             </>
-          ) : (
+          ) : results ? (
             t('Renommage terminé.')
+          ) : null}
+          {unidentified.length > 0 && (
+            <button type="button" aria-expanded={showUnidentified} onClick={() => setShowUnidentified(value => !value)} className="block cursor-pointer text-left font-semibold text-accent hover:underline">
+              {unidentified.length > 1
+                ? t("{n} dossiers de jeux ne sont pas reconnus (ni ID, ni steam_appid.txt)", { n: unidentified.length })
+                : t("1 dossier de jeu n'est pas reconnu (ni ID, ni steam_appid.txt)")}
+            </button>
           )}
         </p>
         <button type="button" onClick={onDismiss} aria-label={t("Ignorer jusqu'au prochain lancement")} title={t("Ignorer jusqu'au prochain lancement")} className="btn btn-ghost btn-icon flex-shrink-0">
@@ -96,6 +110,30 @@ export default function FolderRenameAssistant({ folders, results, busy, onRename
             </li>
           ))}
         </ul>
+      )}
+
+      {showUnidentified && unidentified.length > 0 && (
+        <ul className="m-0 flex max-h-[220px] list-none flex-col gap-1 overflow-y-auto p-0 pl-7">
+          {unidentified.map(item => (
+            <li key={misnamedPath(item)} className="flex items-center gap-3">
+              <span className="min-w-0 truncate" title={misnamedPath(item)}>{item.folder}</span>
+              <button type="button" disabled={busy} onClick={() => setIdentifying(item)} className="btn flex-shrink-0 py-1 text-[12px]">
+                {t('Identifier…')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {identifying && (
+        <ArchiveIdDialog
+          folder
+          request={{ file: identifying.folder, searchName: identifying.searchName }}
+          onAnswer={gameId => {
+            setIdentifying(null);
+            if (gameId) onIdentify(identifying, gameId);
+          }}
+        />
       )}
 
       {results && results.length > 0 && (

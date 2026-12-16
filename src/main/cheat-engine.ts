@@ -174,7 +174,7 @@ export async function importCheatTables(dir: string, sources: string[]): Promise
 //    une erreur quand il n'est pas configuré : d'où la copie ouverte en ligne
 //    de commande plutôt qu'une table « lanceur » qui chargerait la vraie ;
 //  - Cheat Engine demande « Execute this lua script? » à l'ouverture (réglage
-//    de CE, pas contournable d'ici) ;
+//    de CE) : évité par le fichier `autorun` facultatif, plus bas ;
 //  - `MainForm.OnCloseQuery` est ce qui pose « Save now? » : remplacé tant que
 //    l'enregistrement automatique tourne, puisque tout est déjà écrit.
 
@@ -204,14 +204,12 @@ export interface CheatSessionOptions {
   intervalMs?: number;
 }
 
-/** Bloc Lua de session (entre marqueurs, pour être retiré de ce qui est enregistré). */
-export function sessionScript({ pid, processNames, tablePath, intervalMs = 3000 }: CheatSessionOptions): string {
-  return `${SESSION_BEGIN}
-do
-local pid = ${Number.isInteger(pid) && pid > 0 ? pid : 0}
-local names = { ${processNames.map(luaString).join(', ')} }
-local tablePath = ${luaString(tablePath)}
--- Marqueurs recomposés : écrits tels quels ici, ils couperaient ce script au mauvais endroit.
+/**
+ * Lua commun au bloc de session et au fichier `autorun` : attache au jeu et
+ * enregistrement automatique. Attend les locales `pid`, `names`, `tablePath` ;
+ * définit `beginSession()`, à appeler une fois la table chargée.
+ */
+const sessionBody = (intervalMs: number): string => `-- Marqueurs recomposés : écrits tels quels ici, ils couperaient ce script au mauvais endroit.
 local BEGIN, END = '-- DLSGM' .. ':BEGIN', '-- DLSGM' .. ':END'
 local lastSaved = nil -- nil : rien n'est enregistré
 
@@ -257,10 +255,7 @@ local function attach()
   return false
 end
 
-local start = createTimer(nil)
-start.Interval = 200
-start.OnTimer = function(first)
-  first.destroy()
+local function beginSession()
   if not attach() then
     -- Jeu pas encore lancé (table ouverte avec le jeu) : attendu deux minutes.
     local tries = 0
@@ -295,9 +290,138 @@ start.OnTimer = function(first)
     return true
   end
 end
+`;
+
+/** Bloc Lua de session (entre marqueurs, pour être retiré de ce qui est enregistré). */
+export function sessionScript({ pid, processNames, tablePath, intervalMs = 3000 }: CheatSessionOptions): string {
+  return `${SESSION_BEGIN}
+do
+local pid = ${Number.isInteger(pid) && pid > 0 ? pid : 0}
+local names = { ${processNames.map(luaString).join(', ')} }
+local tablePath = ${luaString(tablePath)}
+${sessionBody(intervalMs)}
+local start = createTimer(nil)
+start.Interval = 200
+start.OnTimer = function(first)
+  first.destroy()
+  beginSession()
+end
 end
 ${SESSION_END}
 `;
+}
+
+// --- Fichier `autorun` : la même session, sans « Execute this lua script? » ---
+//
+// Cheat Engine exécute sans rien demander les .lua de son dossier `autorun`.
+// Le fichier de DLSGM y est posé une fois (droits administrateur) ; il contient
+// tout le code et ne lit dans le profil de l'utilisateur que des *données*
+// (PID, noms de processus, chemin de la table) : un fichier modifiable sans
+// droits n'y fait jamais exécuter de code. Sans demande récente, il ne fait rien.
+
+export const AUTORUN_FILE = 'dlsgm.lua';
+/** Délai laissé à Cheat Engine pour démarrer et prendre la demande. */
+const REQUEST_LIFETIME_S = 120;
+
+/** `requestPath` : fichier de demande (userData), écrit par `writeSessionRequest`. */
+export function autorunScript(requestPath: string, intervalMs = 3000): string {
+  return `-- Fichier de DLSGM : ouvre ses sessions Cheat Engine sans « Execute this lua script? ».
+-- Sans effet quand Cheat Engine est ouvert autrement. Retrait : DLSGM, Paramètres > Lancement.
+do
+local requestPath = ${luaString(requestPath)}
+local request = createStringList()
+local read = pcall(function() request.loadFromFile(requestPath) end)
+local expires = read and request.Count >= 3 and tonumber(request[0])
+if expires and os.time() <= expires then
+-- Demande prise : vidée (\`os.remove\` de Lua ne comprend pas les chemins non ASCII, observé).
+local emptied = createStringList()
+pcall(function() emptied.saveToFile(requestPath) end)
+emptied.destroy()
+local pid = math.floor(tonumber(request[1]) or 0)
+local tablePath = request[2]
+local names = {}
+for i = 3, request.Count - 1 do names[#names + 1] = request[i] end
+request.destroy()
+if string.lower(string.sub(tablePath, -3)) == '.ct' then
+${sessionBody(intervalMs)}
+-- La table donnée en ligne de commande se charge après les fichiers autorun.
+local previous = onTableLoad
+local started = false
+function onTableLoad(before)
+  if previous then pcall(previous, before) end
+  if before or started then return end
+  started = true
+  onTableLoad = previous
+  local start = createTimer(nil)
+  start.Interval = 200
+  start.OnTimer = function(first)
+    first.destroy()
+    beginSession()
+  end
+end
+end
+else
+  request.destroy()
+end
+end
+`;
+}
+
+export function writeSessionRequest(file: string, { pid, processNames, tablePath }: CheatSessionOptions, now = Date.now()): void {
+  const lines = [String(Math.floor(now / 1000) + REQUEST_LIFETIME_S), String(Number.isInteger(pid) && pid > 0 ? pid : 0), tablePath, ...processNames];
+  if (lines.some(line => /[\r\n\0]/.test(line))) throw new Error('Valeur impossible à passer à Cheat Engine.');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.join('\r\n'), 'utf8');
+}
+
+export type AutorunState = 'absent' | 'installed' | 'outdated';
+
+export const autorunPath = (executable: string): string => path.join(path.dirname(executable), 'autorun', AUTORUN_FILE);
+
+export function autorunState(executable: string, expected: string): AutorunState {
+  try {
+    return fs.readFileSync(autorunPath(executable), 'utf8') === expected ? 'installed' : 'outdated';
+  } catch {
+    return 'absent';
+  }
+}
+
+const base64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+const fromBase64 = (text: string) => `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(text)}'))`;
+
+/**
+ * Commande PowerShell qui écrit (`content`) ou retire (`null`) le fichier
+ * autorun avec les droits administrateur. Le contenu voyage dans la commande :
+ * aucun fichier intermédiaire que l'on pourrait remplacer avant sa copie.
+ */
+export function elevatedAutorunCommand(target: string, content: string | null): string {
+  const script =
+    content === null
+      ? `Remove-Item -LiteralPath (${fromBase64(target)}) -ErrorAction Stop`
+      : `[IO.File]::WriteAllBytes((${fromBase64(target)}), [Convert]::FromBase64String('${base64(content)}'))`;
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  return `Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'`;
+}
+
+/** Écrit ou retire le fichier autorun : directement si le dossier le permet, sinon par une demande UAC. */
+export async function setAutorun(executable: string, content: string | null): Promise<void> {
+  const target = autorunPath(executable);
+  try {
+    if (content === null) await fs.promises.rm(target);
+    else await fs.promises.writeFile(target, content, 'utf8');
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EACCES') throw error;
+  }
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', elevatedAutorunCommand(target, content)],
+      { windowsHide: true },
+      error => (error ? reject(error) : resolve())
+    );
+  });
 }
 
 /** Table sans le bloc de session (ni l'élément `<LuaScript>` s'il ne reste rien dedans). */
@@ -384,11 +508,18 @@ export function backupCheatTable(dir: string, name: string, content: string, now
  * écriture) est d'abord remplacée par sa dernière copie de secours — l'abîmée
  * est gardée en `.broken`. Renvoie le chemin à donner à Cheat Engine.
  *
- * Table dont le script Lua est encodé : pas de session possible (voir
- * `hasEncodedLuaScript`) — c'est la table elle-même qui est ouverte, après sa
+ * Table dont le script Lua est encodé, sans fichier `autorun` : pas de session
+ * possible (voir `hasEncodedLuaScript`) — c'est la table elle-même qui est ouverte, après sa
  * copie de secours, sans attache ni enregistrement automatique.
  */
-export function prepareCheatSession(dir: string, name: string, sessionDir: string, options: Omit<CheatSessionOptions, 'tablePath'>): string {
+export function prepareCheatSession(
+  dir: string,
+  name: string,
+  sessionDir: string,
+  options: Omit<CheatSessionOptions, 'tablePath'>,
+  /** Fichier `autorun` installé : la demande lui est laissée ici, la copie ne porte aucun script. */
+  requestFile?: string
+): string {
   const tablePath = path.join(dir, name);
   let xml = fs.readFileSync(tablePath, 'utf8').replace(/^\uFEFF/, '');
   if (!isCompleteTable(xml)) {
@@ -401,10 +532,15 @@ export function prepareCheatSession(dir: string, name: string, sessionDir: strin
     fs.renameSync(`${tablePath}.tmp`, tablePath);
   }
   backupCheatTable(dir, name, xml);
-  if (hasEncodedLuaScript(stripSessionScript(xml))) return tablePath;
+  if (!requestFile && hasEncodedLuaScript(stripSessionScript(xml))) return tablePath;
   fs.mkdirSync(sessionDir, { recursive: true });
   const sessionPath = path.join(sessionDir, name);
-  fs.writeFileSync(sessionPath, buildSessionTable(xml, sessionScript({ ...options, tablePath })), 'utf8');
+  if (requestFile) {
+    fs.writeFileSync(sessionPath, stripSessionScript(xml), 'utf8');
+    writeSessionRequest(requestFile, { ...options, tablePath });
+  } else {
+    fs.writeFileSync(sessionPath, buildSessionTable(xml, sessionScript({ ...options, tablePath })), 'utf8');
+  }
   return sessionPath;
 }
 

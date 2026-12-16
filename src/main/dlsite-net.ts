@@ -76,8 +76,14 @@ export async function applyDlsiteProxy(proxy: string | undefined, secret?: strin
 /** Test de l'accès à DLsite avec le proxy enregistré (bouton des paramètres). */
 export async function testDlsiteConnection(): Promise<{ status: number; ms: number }> {
   const started = Date.now();
-  const response = await dlsiteFetch('https://www.dlsite.com/maniax/', { method: 'HEAD', signal: AbortSignal.timeout(15000) });
-  return { status: response.status, ms: Date.now() - started };
+  if (relay) relay.lastError = null;
+  try {
+    const response = await dlsiteFetch('https://www.dlsite.com/maniax/', { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+    return { status: response.status, ms: Date.now() - started };
+  } catch (error) {
+    // « Identifiants refusés » plutôt que l'erreur SOCKS générique de Chromium.
+    throw relay?.lastError ?? error;
+  }
 }
 
 /** `net.fetch` avec une erreur réseau lisible (cause Chromium + URL). */

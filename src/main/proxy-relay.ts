@@ -155,7 +155,7 @@ async function openTunnel(upstream: UpstreamProxy, address: Buffer): Promise<{ s
   }
 }
 
-async function handleClient(client: net.Socket, upstream: UpstreamProxy): Promise<void> {
+async function handleClient(client: net.Socket, upstream: UpstreamProxy, onError: (error: Error) => void): Promise<void> {
   const reader = new SocketReader(client);
   client.setTimeout(HANDSHAKE_TIMEOUT_MS, () => client.destroy());
   // Salut SOCKS5 : on n'accepte que "sans authentification" (Chromium).
@@ -178,6 +178,7 @@ async function handleClient(client: net.Socket, upstream: UpstreamProxy): Promis
     tunnel = await openTunnel(upstream, address);
   } catch (error) {
     console.error('Relais proxy :', (error as Error).message);
+    onError(error as Error);
     client.end(Buffer.from([0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0])); // échec général
     return;
   }
@@ -198,28 +199,33 @@ async function handleClient(client: net.Socket, upstream: UpstreamProxy): Promis
 export interface ProxyRelay {
   /** Adresse à donner à Chromium, ex: socks5://127.0.0.1:53124 */
   url: string;
+  /** Dernier refus du proxy amont (identifiants...), que Chromium ne rapporte pas ; l'effacer avant un test. */
+  lastError: Error | null;
   close: () => Promise<void>;
 }
 
 export function startProxyRelay(upstream: UpstreamProxy): Promise<ProxyRelay> {
+  let relay: ProxyRelay;
   const sockets = new Set<net.Socket>();
   const server = net.createServer(client => {
     sockets.add(client);
     client.on('close', () => sockets.delete(client));
-    handleClient(client, upstream).catch(() => client.destroy());
+    handleClient(client, upstream, error => (relay.lastError = error)).catch(() => client.destroy());
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as net.AddressInfo;
-      resolve({
+      relay = {
+        lastError: null,
         url: `socks5://127.0.0.1:${port}`,
         close: () =>
           new Promise(done => {
             sockets.forEach(s => s.destroy());
             server.close(() => done());
           })
-      });
+      };
+      resolve(relay);
     });
   });
 }

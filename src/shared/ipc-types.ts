@@ -881,6 +881,15 @@ export interface MisnamedFolder {
   source?: 'steam';
 }
 
+/** Dossier de jeu sans ID dans son nom ni `steam_appid.txt` : à identifier à la main. */
+export interface UnidentifiedFolder {
+  folder: string;
+  /** Dossier de bibliothèque qui le contient. */
+  root: string;
+  /** Titre à chercher sur Steam, tiré du nom du dossier. */
+  searchName: string;
+}
+
 /** Bilan de santé de la bibliothèque (src/main/library-health.ts) : constats seulement, rien n'est corrigé d'office. */
 export interface LibraryHealthReport {
   checkedAt: string;
@@ -1331,6 +1340,9 @@ export interface ElectronAPI {
   findMisnamedFolders(): Promise<MisnamedFolder[]>;
   /** Renomme ces dossiers (chemins complets : `root` + `folder`) d'après leur ID (jamais par-dessus un dossier existant). */
   renameMisnamedFolders(folders: string[]): Promise<FolderRenameResult[]>;
+  findUnidentifiedFolders(): Promise<UnidentifiedFolder[]>;
+  /** Renomme un de ces dossiers (chemin complet) en l'ID choisi. */
+  identifyFolder(folderPath: string, gameId: string): Promise<FolderRenameResult>;
   /** Bilan de santé de la bibliothèque (constats seulement). */
   checkLibraryHealth(): Promise<LibraryHealthReport>;
 
@@ -1433,6 +1445,10 @@ export interface ElectronAPI {
   // Cheat Engine (src/main/cheat-engine.ts)
   /** Exécutable de Cheat Engine trouvé dans ce dossier (ou celui des paramètres ; vide : installation habituelle), ou null. */
   checkCheatEngine(dir?: string): Promise<string | null>;
+  /** Fichier `autorun` de DLSGM chez le Cheat Engine des paramètres enregistrés (null : Cheat Engine introuvable). */
+  getCheatAutorunStatus(): Promise<'absent' | 'installed' | 'outdated' | null>;
+  /** Pose ou retire ce fichier (invite administrateur si besoin), renvoie le nouvel état. */
+  setCheatAutorun(install: boolean): Promise<'absent' | 'installed' | 'outdated' | null>;
   listCheatTables(gameId: string): Promise<CheatTable[]>;
   /** Choisit des tables .CT (boîte de dialogue de main) et les copie dans le dossier du jeu ; null si annulé. */
   importCheatTables(gameId: string): Promise<CheatTableImportResult | null>;

@@ -247,7 +247,7 @@ export default function OverlayApp() {
                     </button>
                   </div>
                   <span className="text-[12px] leading-relaxed text-text-muted">
-                    {t("S'attache à ce jeu et charge sa table. Ce que tu y ajoutes est enregistré tout seul dans la table du jeu, sans Ctrl+S. Réponds « Yes » quand Cheat Engine demande d'exécuter le script Lua.")}
+                    {t("S'attache à ce jeu et charge sa table. Ce que tu y ajoutes est enregistré tout seul dans la table du jeu, sans Ctrl+S. Si Cheat Engine demande d'exécuter le script Lua, réponds « Yes » (Paramètres › Lancement permet de supprimer la question).")}
                   </span>
                 </div>
               )}

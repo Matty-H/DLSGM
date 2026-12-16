@@ -16,7 +16,7 @@ import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readP
 import { boxFileRoot, boxNameFor, deleteGameBox, ensureGameBox, findSandboxieDir, sandboxedCommand, sandboxedPathFor } from './sandboxie';
 import { createSaveBackup, deleteSaveBackup, listSaveBackups, restoreSaveBackup } from './save-backups';
 import { ARCHIVE_EXTENSIONS, ArchivePasswordError, archiveVolumes, importArchive, removeStaleImports, selectArchives } from './archive-import';
-import { findMisnamedFolders, renameMisnamedFolders } from './folder-rename';
+import { findMisnamedFolders, findUnidentifiedFolders, identifyFolder, renameMisnamedFolders } from './folder-rename';
 import { detectPlatforms } from './game-platforms';
 import { findExe, findMacApp } from './executables';
 import { checkLibraryHealth } from './library-health';
@@ -31,7 +31,7 @@ import { TextractorSession, findTextractorCli } from './textractor';
 import { extractRpgMakerAssets } from './rpgmaker-assets';
 import { listSaveSlots, readSave, writeSave } from './rpgmaker-saves';
 import { findLeProc, leInstalled, runWithLocaleEmulator } from './locale-emulator';
-import { CHEAT_TABLES_DIR, cheatTablePath, defaultCheatTable, findGamePid, importCheatTables, listCheatTables, listGameProcessInfo, readCheatTable, prepareCheatSession, resolveCheatEngine } from './cheat-engine';
+import { CHEAT_TABLES_DIR, cheatTablePath, defaultCheatTable, findGamePid, importCheatTables, listCheatTables, listGameProcessInfo, readCheatTable, prepareCheatSession, resolveCheatEngine, autorunScript, autorunState, setAutorun, type AutorunState } from './cheat-engine';
 import { elevatedStartCommand, parseLaunchArguments } from './launch-args';
 import { finishImportedArchive, trashFiles, trashGameFolder } from './trash';
 import { DiskUsageScanner, diskInfo } from './disk-usage';
@@ -57,7 +57,7 @@ import { TriggerZonesWindow } from './trigger-zones';
 import { checkForUpdates, getAppUpdateInfo } from './updater';
 import { setMainLanguage, systemLanguages, tm } from './i18n';
 import { DEFAULT_PIXEL_TRIGGER, PixelTriggerDetector, activeTriggers, sanitizePixelTriggerSettings, sanitizePixelTriggers, triggerVisibility } from './pixel-trigger';
-import type { AppSettings, CaptureInfo, CheatTable, CheatTableContent, CheatTableImportResult, ScreenshotSettings, DiskUsageReport, GameDiskUsage, OcrTranslateSettings, OcrView, RpgMakerExtractResult, TextractorThread, TextractorView, FolderRenameResult, MisnamedFolder, GameMacro, GameMacros, MacroRecorderSettings, MacroRecorderStatus, MacroStep, AutoClickerSettings, AutoClickerStatus, PixelTrigger, PixelTriggerSettings, PixelTriggerStatus, ArchiveImportResult, OverlayState, TrashArchivesResult, GameImagesPlan, GameMetadata, GameToolsInfo, LanSendRequest, LaunchGameResult, PlaySession, RpgSavePatch, SandboxieStatus } from '../shared/ipc-types';
+import type { AppSettings, CaptureInfo, CheatTable, CheatTableContent, CheatTableImportResult, ScreenshotSettings, DiskUsageReport, GameDiskUsage, OcrTranslateSettings, OcrView, RpgMakerExtractResult, TextractorThread, TextractorView, FolderRenameResult, MisnamedFolder, UnidentifiedFolder, GameMacro, GameMacros, MacroRecorderSettings, MacroRecorderStatus, MacroStep, AutoClickerSettings, AutoClickerStatus, PixelTrigger, PixelTriggerSettings, PixelTriggerStatus, ArchiveImportResult, OverlayState, TrashArchivesResult, GameImagesPlan, GameMetadata, GameToolsInfo, LanSendRequest, LaunchGameResult, PlaySession, RpgSavePatch, SandboxieStatus } from '../shared/ipc-types';
 import type { OsPlatform } from '../shared/platforms';
 import { applyThemeIcon, applyThemeSetting, buildThemeIcon, getActiveTheme, iconPngsFromDataUrls, rerollTheme } from './theme';
 import { appIconLayout } from '../shared/logo';
@@ -327,12 +327,17 @@ async function openCheatSession(executable: string, gameId: string, name: string
   const gamePath = await getGameDir(gameId);
   const gameExe = await resolveExecutable(gameId, gamePath).catch(() => null);
   const pid = gameStarted ? await findGamePid(gamePath) : 0;
+  // Fichier autorun installé et à jour : lui attache et enregistre, sans script dans la table.
+  const autorun = autorunState(executable, expectedAutorun()) === 'installed';
   let session: string;
   try {
-    session = prepareCheatSession(cheatTablesDir(settings, gameId), name, path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, gameId), {
-      pid,
-      processNames: gameExe ? [path.basename(gameExe)] : []
-    });
+    session = prepareCheatSession(
+      cheatTablesDir(settings, gameId),
+      name,
+      path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, gameId),
+      { pid, processNames: gameExe ? [path.basename(gameExe)] : [] },
+      autorun ? cheatRequestFile() : undefined
+    );
   } catch (error) {
     console.error(`Table Cheat Engine ${name} (${gameId}) :`, error);
     throw new Error(tm('La table « {name} » est illisible : Cheat Engine ne peut pas l’ouvrir.', { name }));
@@ -376,6 +381,16 @@ async function cheatEngineLaunch(gameId: string): Promise<{ executable: string; 
 
 /** Copies de session données à Cheat Engine (userData) : régénérées à chaque ouverture. */
 const CHEAT_SESSIONS_DIR = 'cheat-engine-sessions';
+
+const cheatRequestFile = () => path.join(app.getPath('userData'), CHEAT_SESSIONS_DIR, 'pending.txt');
+const expectedAutorun = () => autorunScript(cheatRequestFile());
+
+/** État du fichier autorun chez le Cheat Engine des paramètres, ou null sans Cheat Engine. */
+async function cheatAutorunStatus(): Promise<AutorunState | null> {
+  if (process.platform !== 'win32') return null;
+  const executable = resolveCheatEngine((await getSettings()).cheatEnginePath ?? '');
+  return executable ? autorunState(executable, expectedAutorun()) : null;
+}
 
 function cheatTablesDir(settings: AppSettings, gameId: string): string {
   return path.join(workspaceRoot(settings.workspaceFolder, app.getPath('documents')), gameId, CHEAT_TABLES_DIR);
@@ -1736,6 +1751,19 @@ export function setupIpcHandlers(
     const target = typeof dir === 'string' ? dir : (await getSettings()).cheatEnginePath ?? '';
     return process.platform === 'win32' ? resolveCheatEngine(target) : null;
   });
+  handle('cheat-autorun-status', () => cheatAutorunStatus());
+  // Aucun chemin reçu : le Cheat Engine des paramètres enregistrés (choisi par boîte de dialogue).
+  handle('set-cheat-autorun', async (event: IpcMainInvokeEvent, install: unknown) => {
+    const executable = resolveCheatEngine((await getSettings()).cheatEnginePath ?? '');
+    if (!executable) throw new Error(tm('Cheat Engine introuvable (ni dans Program Files, ni dans le dossier choisi dans Paramètres › Lancement).'));
+    try {
+      await setAutorun(executable, install === true ? expectedAutorun() : null);
+    } catch (error) {
+      console.error('Fichier autorun de Cheat Engine :', error);
+      throw new Error(tm("Le dossier autorun de Cheat Engine n'a pas pu être modifié (droits administrateur refusés ?)."));
+    }
+    return cheatAutorunStatus();
+  });
   handle('list-cheat-tables', async (event: IpcMainInvokeEvent, gameId: string): Promise<CheatTable[]> => listCheatTables(await gameCheatTablesDir(gameId)));
   // Les fichiers viennent de la boîte de dialogue de main, jamais d'un chemin donné par le renderer.
   handle('import-cheat-tables', async (event: IpcMainInvokeEvent, gameId: string): Promise<CheatTableImportResult | null> => {
@@ -2563,6 +2591,18 @@ export function setupIpcHandlers(
       if (names.length > 0) results.push(...renameMisnamedFolders(root, names, [...games.keys()].filter(id => games.get(id) !== root)));
     }
     return results;
+  });
+
+  handle('find-unidentified-folders', async (): Promise<UnidentifiedFolder[]> =>
+    (await getLibraryRoots()).filter(root => fs.existsSync(root)).flatMap(findUnidentifiedFolders)
+  );
+
+  handle('identify-folder', async (event: IpcMainInvokeEvent, folderPath: unknown, gameId: unknown): Promise<FolderRenameResult> => {
+    const roots = (await getLibraryRoots()).filter(root => fs.existsSync(root));
+    const target = typeof folderPath === 'string' ? path.resolve(folderPath) : '';
+    const root = roots.find(candidate => target && path.relative(candidate, path.dirname(target)) === '');
+    if (!root || typeof gameId !== 'string') throw new Error(tm('Liste de dossiers invalide.'));
+    return identifyFolder(root, path.basename(target), gameId, scanLibraryRoots(roots).games.keys());
   });
 
   // --- Bilan de santé de la bibliothèque (constats seulement) ---

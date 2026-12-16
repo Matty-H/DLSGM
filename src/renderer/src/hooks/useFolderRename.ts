@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { FolderRenameResult, MisnamedFolder } from '../../../shared/ipc-types';
+import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../../../shared/ipc-types';
 import { ipcErrorMessage } from '../lib/gameTools.js';
 import { t } from '../lib/i18n.js';
+import { misnamedPath } from '../lib/libraryFolders.js';
 
 /**
  * Assistant de renommage : dossiers du dossier de jeux qui contiennent un ID
- * sans porter exactement ce nom (invisibles pour la bibliothèque). Cherchés
+ * sans porter exactement ce nom, et dossiers de jeux non identifiés (tous
+ * invisibles pour la bibliothèque). Cherchés
  * à chaque scan (`scanKey` change) ; « Ignorer » les masque jusqu'au
  * prochain lancement de DLSGM. Rien n'est renommé sans confirmation.
  */
@@ -15,7 +17,10 @@ export function useFolderRename(scanKey: string, onRenamed: () => void) {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<FolderRenameResult[] | null>(null);
 
+  const [unidentified, setUnidentified] = useState<UnidentifiedFolder[]>([]);
+
   const refresh = useCallback(() => {
+    window.electronAPI.findUnidentifiedFolders().then(setUnidentified).catch(() => setUnidentified([]));
     window.electronAPI.findMisnamedFolders().then(setFolders).catch(() => setFolders([]));
   }, []);
 
@@ -36,8 +41,24 @@ export function useFolderRename(scanKey: string, onRenamed: () => void) {
     }
   }, [onRenamed, refresh]);
 
+  const identify = useCallback(async (folder: UnidentifiedFolder, gameId: string) => {
+    setBusy(true);
+    try {
+      const outcome = await window.electronAPI.identifyFolder(misnamedPath(folder), gameId);
+      setResults([outcome]);
+      if (outcome.gameId) onRenamed();
+    } catch (error) {
+      setResults([{ folder: folder.folder, error: ipcErrorMessage(error) }]);
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }, [onRenamed, refresh]);
+
   return {
     folders: dismissed ? [] : folders,
+    unidentified: dismissed ? [] : unidentified,
+    identify,
     busy,
     results,
     rename,

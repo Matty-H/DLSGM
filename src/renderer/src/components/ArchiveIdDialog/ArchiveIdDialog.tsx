@@ -8,19 +8,22 @@ import { ipcErrorMessage } from '../../lib/gameTools.js';
 import { t } from '../../lib/i18n.js';
 
 export interface ArchiveIdDialogProps {
-  request: ArchiveIdRequest;
-  /** ID choisi (`RJ…` ou `ST…`), ou null pour ne pas importer l'archive. */
+  request: Pick<ArchiveIdRequest, 'file' | 'searchName'>;
+  /** ID choisi (`RJ…` ou `ST…`), ou null pour abandonner. */
   onAnswer: (gameId: string | null) => void;
+  /** Dossier déjà dans la bibliothèque à identifier (au lieu d'une archive à importer). */
+  folder?: boolean;
 }
 
 /**
  * Archive sans ID dans ses noms : jeu DLsite (ID saisi) ou Steam (cherché par
  * son nom) ? L'import attend la réponse, l'archive déjà extraite. Un clic à
- * côté ne ferme pas : ce serait perdre l'extraction par mégarde.
+ * côté ne ferme pas : ce serait perdre l'extraction par mégarde. Sert aussi à
+ * identifier un dossier que rien ne nomme (`folder`, voir FolderRenameAssistant).
  * Fenêtre `data-nav-scope`/`data-nav-popup` : la manette y reste et B la ferme.
  */
-export default function ArchiveIdDialog({ request, onAnswer }: ArchiveIdDialogProps) {
-  const [store, setStore] = useState<'dlsite' | 'steam'>('dlsite');
+export default function ArchiveIdDialog({ request, onAnswer, folder = false }: ArchiveIdDialogProps) {
+  const [store, setStore] = useState<'dlsite' | 'steam'>(folder ? 'steam' : 'dlsite');
   const [id, setId] = useState('');
   const [name, setName] = useState(request.searchName);
   const [results, setResults] = useState<SteamSearchResult[] | null>(null);
@@ -85,7 +88,9 @@ export default function ArchiveIdDialog({ request, onAnswer }: ArchiveIdDialogPr
         </div>
 
         <p className="m-0 break-all text-[14px] font-semibold">{request.file}</p>
-        <p className="m-0 text-[13px] text-text-secondary">{t("Aucun ID DLsite dans le nom de l'archive ni dans son contenu. D'où vient ce jeu ?")}</p>
+        <p className="m-0 text-[13px] text-text-secondary">{folder
+            ? t("Ce dossier sera renommé d'après l'ID du jeu (« ST » + numéro pour Steam), et sa fiche récupérée. D'où vient ce jeu ?")
+            : t("Aucun ID DLsite dans le nom de l'archive ni dans son contenu. D'où vient ce jeu ?")}</p>
 
         <div className="flex gap-2">
           {(['dlsite', 'steam'] as const).map(value => (
@@ -154,11 +159,11 @@ export default function ArchiveIdDialog({ request, onAnswer }: ArchiveIdDialogPr
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={() => onAnswer(null)} className="btn btn-ghost">
-            {t('Ne pas importer')}
+            {folder ? t('Annuler') : t('Ne pas importer')}
           </button>
           {store === 'dlsite' && (
             <button type="submit" disabled={!dlsiteId} className="btn btn-primary">
-              {t('Importer')}
+              {folder ? t('Renommer') : t('Importer')}
             </button>
           )}
         </div>

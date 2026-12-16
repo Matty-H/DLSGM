@@ -201,7 +201,7 @@ export default function CheatTables({ gameId, autoTable, onAutoTableChange }: Ch
       </div>
       {tables !== null && tables.length > 0 && (
         <p className="mt-1 text-text-muted">
-          {t("Une table ouverte d'ici s'attache au jeu et s'enregistre toute seule à chaque changement (réponds « Yes » quand Cheat Engine demande d'exécuter le script Lua). Pendant une partie, l'overlay a le même bouton.")}
+          {t("Une table ouverte d'ici s'attache au jeu et s'enregistre toute seule à chaque changement (si Cheat Engine demande d'exécuter le script Lua, réponds « Yes » ; Paramètres › Lancement permet de supprimer la question). Pendant une partie, l'overlay a le même bouton.")}
         </p>
       )}
       {message && <p className="mt-1 text-text-secondary">{message}</p>}

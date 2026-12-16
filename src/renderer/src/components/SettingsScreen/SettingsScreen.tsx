@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Power, Camera, ChevronDown, ChevronRight, Clapperboard, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
+import { Power, Camera, Clapperboard, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
 import { resetAndRedownloadImages, updateAllMetadata, type BulkUpdateResult } from '../../lib/dataFetcher.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import GenreTranslationsEditor from '../GenreTranslationsEditor/GenreTranslationsEditor';
@@ -20,7 +20,7 @@ import type { GameCollection, HomeShelfPrefs } from '../../lib/collections.js';
 import type { GameListItem } from '../../lib/filterManager.js';
 import { buildProxyUrl, parseProxyForm, proxyFormError, EMPTY_PROXY_FORM, type ProxyForm as ProxyFormValue } from '../../lib/proxyForm.js';
 import CollectionsSettings from '../CollectionsSettings/CollectionsSettings';
-import ProxyForm from '../ProxyForm/ProxyForm';
+import VpnService from '../VpnService/VpnService';
 import AutoClickerSettings from '../AutoClickerSettings/AutoClickerSettings';
 import PixelTriggerSettings from '../PixelTriggerSettings/PixelTriggerSettings';
 import MacroSettings from '../MacroSettings/MacroSettings';
@@ -217,6 +217,65 @@ function SettingRow({ label, description, children }: { label: ReactNode; descri
   );
 }
 
+/**
+ * Fichier `autorun` chez Cheat Engine (le Cheat Engine **enregistré** : d'où
+ * la relecture quand le dossier enregistré change). Agit tout de suite, sans
+ * « Enregistrer ».
+ */
+function CheatAutorunRow({ cheatEnginePath }: { cheatEnginePath: string }) {
+  const [state, setState] = useState<'absent' | 'installed' | 'outdated' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.electronAPI.getCheatAutorunStatus().then(result => !cancelled && setState(result)).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [cheatEnginePath]);
+
+  if (state === null) return null;
+
+  const apply = async (install: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setState(await window.electronAPI.setCheatAutorun(install));
+    } catch (cause) {
+      setError(ipcErrorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingRow
+      label={t("Ouvrir les tables sans la question « Execute this lua script? »")}
+      description={
+        <>
+          {t("Pose un fichier dans le dossier autorun de Cheat Engine (droits administrateur demandés une fois). Il n'agit que pour les tables ouvertes depuis DLSGM ; une table qui a son propre script Lua pose toujours la question.")}
+          <span className="mt-1 block text-text-secondary">
+            {state === 'installed' ? t('Installé.') : state === 'outdated' ? t('Installé par une autre version : à réinstaller.') : t('Non installé.')}
+          </span>
+          {error && <span className="mt-1 block text-danger">{error}</span>}
+        </>
+      }
+    >
+      {state !== 'installed' && (
+        <button type="button" disabled={busy} onClick={() => apply(true)} className="btn">
+          {t('Installer')}
+        </button>
+      )}
+      {state !== 'absent' && (
+        <button type="button" disabled={busy} onClick={() => apply(false)} className="btn btn-ghost">
+          {t('Retirer')}
+        </button>
+      )}
+    </SettingRow>
+  );
+}
+
 /** Un outil de l'onglet « Outils en jeu » : en-tête (icône, nom, résumé) puis ses réglages, dans son propre cadre. */
 function ToolGroup({ Icon, title, summary, children }: { Icon: LucideIcon; title: string; summary: ReactNode; children: ReactNode }) {
   return (
@@ -278,7 +337,6 @@ export default function SettingsScreen({
   const [proxyTestFailed, setProxyTestFailed] = useState(false);
   const [collections, setCollections] = useState<GameCollection[]>(settings.collections ?? []);
   const [homeShelves, setHomeShelves] = useState<Record<string, HomeShelfPrefs>>(settings.homeShelves ?? {});
-  const [showWipNetwork, setShowWipNetwork] = useState(false);
   const [autoClicker, setAutoClicker] = useState<ClickerSettings>(settings.autoClicker);
   const [pixelTrigger, setPixelTrigger] = useState<TriggerSettings>(settings.pixelTrigger);
   const [macroRecorder, setMacroRecorder] = useState<MacroRecorderSettings>(settings.macroRecorder);
@@ -695,66 +753,49 @@ export default function SettingsScreen({
 
         {section === 'network' && (
           <>
-            <div className="mt-4 rounded-md bg-bg-deep px-4 py-3 text-[13px] leading-relaxed text-text-secondary">
-              <span className="font-semibold text-text">{t('Section en cours de développement.')}</span>{' '}
-              {t('Une prochaine version se branchera de façon plus fiable à un VPN (SOCKS5, OpenVPN ou WireGuard). En attendant, pour les œuvres réservées au Japon : allume ton VPN sur le Japon avant de lancer un scan ou « Mettre à jour toutes les fiches », en laissant le proxy vide.')}
-            </div>
-            <IpChecker />
-            <button
-              type="button"
-              onClick={() => setShowWipNetwork(v => !v)}
-              aria-expanded={showWipNetwork}
-              className="btn btn-ghost my-2 self-start"
+            <SettingRow
+              label={
+                <>
+                  {t('VPN pour DLsite')} <WipBadge />
+                </>
+              }
+              description={
+                <>
+                  {t("Pour les œuvres réservées au Japon : DLSGM seul passe par ce service, pour les fiches et les images. Aucun : réseau de Windows (VPN allumé sur la machine compris). Le mot de passe est chiffré (Windows) et ne s'affiche plus ensuite.")}
+                  {storedProxyForm === null && (
+                    <span className="mt-1 block text-danger">{t('Adresse enregistrée illisible : {address}', { address: settings.dlsiteProxy })}</span>
+                  )}
+                  {proxyTest && proxyTest !== 'running' && (
+                    <span className={`mt-1 block ${proxyTestFailed ? 'text-danger' : 'text-text-secondary'}`}>{proxyTest}</span>
+                  )}
+                  {proxyError && <span className="mt-1 block text-danger">{proxyError}</span>}
+                  <span className="mt-3 block">
+                    <VpnService value={proxyForm} stored={storedProxyForm ?? EMPTY_PROXY_FORM} onChange={setProxyForm} />
+                  </span>
+                </>
+              }
             >
-              {showWipNetwork ? <ChevronDown size={16} strokeWidth={2.25} /> : <ChevronRight size={16} strokeWidth={2.25} />}
-              {t('Proxy')} <WipBadge />
-            </button>
-            {showWipNetwork && (
-              <>
-                <SettingRow
-                  label={
-                    <>
-                      {t('Proxy pour DLsite')} <WipBadge />
-                    </>
+              <button
+                type="button"
+                className="btn"
+                disabled={proxyTest === 'running' || proxyDirty}
+                title={proxyDirty ? t("Enregistre d'abord") : t('Tester l’accès à DLsite avec ce réglage')}
+                onClick={async () => {
+                  setProxyTest('running');
+                  setProxyTestFailed(false);
+                  try {
+                    const { status, ms } = await window.electronAPI.testDlsiteConnection();
+                    setProxyTest(status < 400 ? t('DLsite répond (HTTP {status}, {ms} ms).', { status, ms }) : t('DLsite répond, mais avec une erreur HTTP {status}.', { status }));
+                  } catch (error) {
+                    setProxyTestFailed(true);
+                    setProxyTest(t('Échec : {error}', { error: ipcErrorMessage(error) }));
                   }
-                  description={
-                    <>
-                      {t("Utilisé pour les fiches et les images DLsite, en permanence (ex: un proxy japonais pour les œuvres restreintes par région). Aucun : proxy de Windows. Le mot de passe est chiffré (Windows) et ne s'affiche plus ensuite. Un proxy de navigateur (extension) n'a pas d'effet ici, il faut son adresse.")}
-                      {storedProxyForm === null && (
-                        <span className="mt-1 block text-danger">{t('Adresse enregistrée illisible : {address}', { address: settings.dlsiteProxy })}</span>
-                      )}
-                      {proxyTest && proxyTest !== 'running' && (
-                        <span className={`mt-1 block ${proxyTestFailed ? 'text-danger' : 'text-text-secondary'}`}>{proxyTest}</span>
-                      )}
-                      {proxyError && <span className="mt-1 block text-danger">{proxyError}</span>}
-                      <span className="mt-3 block">
-                        <ProxyForm value={proxyForm} onChange={setProxyForm} storedType={storedProxyForm?.type ?? ''} />
-                      </span>
-                    </>
-                  }
-                >
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={proxyTest === 'running' || proxyDirty}
-                    title={proxyDirty ? t("Enregistre d'abord le proxy") : t('Tester l’accès à DLsite avec ce proxy')}
-                    onClick={async () => {
-                      setProxyTest('running');
-                      setProxyTestFailed(false);
-                      try {
-                        const { status, ms } = await window.electronAPI.testDlsiteConnection();
-                        setProxyTest(status < 400 ? t('DLsite répond (HTTP {status}, {ms} ms).', { status, ms }) : t('DLsite répond, mais avec une erreur HTTP {status}.', { status }));
-                      } catch (error) {
-                        setProxyTestFailed(true);
-                        setProxyTest(t('Échec : {error}', { error: ipcErrorMessage(error) }));
-                      }
-                    }}
-                  >
-                    {proxyTest === 'running' ? t('Test…') : t('Tester')}
-                  </button>
-                </SettingRow>
-              </>
-            )}
+                }}
+              >
+                {proxyTest === 'running' ? t('Test…') : t('Tester')}
+              </button>
+            </SettingRow>
+            <IpChecker />
           </>
         )}
 
@@ -1038,6 +1079,7 @@ export default function SettingsScreen({
               {t('Parcourir')}
             </button>
           </SettingRow>
+          {window.electronAPI.platform === 'win32' && <CheatAutorunRow cheatEnginePath={settings.cheatEnginePath ?? ''} />}
           </>
           )}
           <SettingRow

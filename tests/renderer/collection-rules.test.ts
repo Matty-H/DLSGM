@@ -14,7 +14,7 @@ import {
 } from '../../src/renderer/src/lib/collections';
 import { matchesFilters } from '../../src/renderer/src/lib/filterManager';
 import { IDENTITY_GENRE_NAMES, makeGenreNames } from '../../src/renderer/src/lib/genreNames';
-import { buildProxyUrl, parseProxyForm, proxyFormError, PASSWORD_MASK } from '../../src/renderer/src/lib/proxyForm';
+import { buildProxyUrl, parseProxyForm, proxyFormError, selectVpnService, vpnService, EMPTY_PROXY_FORM, PASSWORD_MASK } from '../../src/renderer/src/lib/proxyForm';
 import type { GameCacheEntry } from '../../src/renderer/src/lib/cacheManager';
 
 const game = (fields: Record<string, unknown>): GameCacheEntry => ({ work_name: 'Jeu', genre: [], category: 'RPG', ...fields }) as unknown as GameCacheEntry;
@@ -178,3 +178,28 @@ describe('formulaire du proxy', () => {
     expect(proxyFormError({ type: 'http', host: 'h', port: '80', username: '', password: 'x', hasStoredPassword: false })).toMatch(/identifiant/);
   });
 });
+
+describe('services VPN préréglés', () => {
+  const pia = selectVpnService('pia-jp', EMPTY_PROXY_FORM, EMPTY_PROXY_FORM);
+
+  it('remplit l’adresse : seuls les identifiants restent à saisir', () => {
+    expect(vpnService(pia)).toBe('pia-jp');
+    expect(buildProxyUrl({ ...pia, username: 'p1', password: 'x' })).toBe('https://p1:x@jp-tokyo.http-proxy.privateinternetbrowsing.com:443');
+  });
+
+  it('demande les identifiants avant d’enregistrer', () => {
+    expect(proxyFormError(pia)).toMatch(/identifiant/);
+    expect(buildProxyUrl(pia)).toBe('');
+    expect(proxyFormError({ ...pia, username: 'p1', hasStoredPassword: true })).toBeNull();
+  });
+
+  it('ne passe pas les identifiants d’un service à un autre, et retrouve ceux enregistrés', () => {
+    const stored = { ...pia, username: 'p1', hasStoredPassword: true };
+    const custom = selectVpnService('custom', stored, stored);
+    expect(custom).toMatchObject({ host: '', username: '', hasStoredPassword: false });
+    expect(vpnService(custom)).toBe('custom');
+    expect(selectVpnService('pia-jp', custom, stored)).toEqual(stored);
+    expect(selectVpnService('none', stored, stored).type).toBe('');
+  });
+});
+

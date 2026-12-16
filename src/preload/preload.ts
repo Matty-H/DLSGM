@@ -97,6 +97,8 @@ const electronAPI: ElectronAPI = {
   removeArchivePassword: password => ipcRenderer.invoke('remove-archive-password', password),
   findMisnamedFolders: () => ipcRenderer.invoke('find-misnamed-folders'),
   renameMisnamedFolders: folders => ipcRenderer.invoke('rename-misnamed-folders', folders),
+  findUnidentifiedFolders: () => ipcRenderer.invoke('find-unidentified-folders'),
+  identifyFolder: (folderPath, gameId) => ipcRenderer.invoke('identify-folder', folderPath, gameId),
   checkLibraryHealth: () => ipcRenderer.invoke('check-library-health'),
   onArchiveImportProgress: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ArchiveImportProgress) => callback(progress);
@@ -191,6 +193,8 @@ const electronAPI: ElectronAPI = {
   setTextractorHook: (gameId, hookcode) => ipcRenderer.invoke('set-textractor-hook', gameId, hookcode),
   checkTextractor: dir => ipcRenderer.invoke('check-textractor', dir),
   checkCheatEngine: dir => ipcRenderer.invoke('check-cheat-engine', dir),
+  getCheatAutorunStatus: () => ipcRenderer.invoke('cheat-autorun-status'),
+  setCheatAutorun: install => ipcRenderer.invoke('set-cheat-autorun', install),
   listCheatTables: gameId => ipcRenderer.invoke('list-cheat-tables', gameId),
   importCheatTables: gameId => ipcRenderer.invoke('import-cheat-tables', gameId),
   openCheatTable: (gameId, name) => ipcRenderer.invoke('open-cheat-table', gameId, name),

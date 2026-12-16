@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { parseReleaseName, readInstallInfo, writeInstallInfo } from './release-names';
-import type { FolderRenameResult, MisnamedFolder } from '../shared/ipc-types';
+import { parseReleaseName, readInstallInfo, searchNameFromArchive, writeInstallInfo } from './release-names';
+import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../shared/ipc-types';
 import { tm } from './i18n';
 import { steamGameIdFromAppIdFile } from '../shared/game-source';
 
@@ -102,6 +102,77 @@ export function findMisnamedFolders(destinationFolder: string, otherIds: Iterabl
   return candidates.sort((a, b) => a.gameId.localeCompare(b.gameId));
 }
 
+/** Renomme un dossier vérifié en son ID, et garde son ancien nom. */
+function moveToId(root: string, { folder, gameId, version, dlc }: Pick<MisnamedFolder, 'folder' | 'gameId' | 'version' | 'dlc'>): FolderRenameResult {
+  const source = path.join(root, folder);
+  const target = path.join(root, gameId);
+  try {
+    if (folder.toUpperCase() === gameId) {
+      const temporary = `${target}.dlsgm-rename`;
+      fs.renameSync(source, temporary);
+      fs.renameSync(temporary, target);
+    } else {
+      if (fs.existsSync(target)) throw new Error(tm('{id} existe déjà.', { id: gameId }));
+      fs.renameSync(source, target);
+    }
+  } catch (error) {
+    return { folder, error: error instanceof Error ? error.message : String(error) };
+  }
+  // Une origine déjà connue (import d'archive) n'est pas remplacée par l'ancien nom du dossier.
+  if (!readInstallInfo(target)) {
+    try {
+      writeInstallInfo(target, { source: folder, version, dlc, date: new Date().toISOString() });
+    } catch (error) {
+      console.error(`Origine de ${gameId} non enregistrée :`, error);
+    }
+  }
+  return { folder, gameId };
+}
+
+/** Un exécutable à la racine ou juste en dessous : sans quoi ce n'est sans doute pas un jeu. */
+function looksLikeGame(dir: string, depth = 2): boolean {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  if (entries.some(e => (e.isFile() && /\.exe$/i.test(e.name)) || (e.isDirectory() && /\.app$/i.test(e.name)))) return true;
+  return depth > 1 && entries.some(e => e.isDirectory() && !e.name.startsWith('.') && looksLikeGame(path.join(dir, e.name), depth - 1));
+}
+
+/**
+ * Dossiers de jeux que rien n'identifie : ni ID dans le nom, ni
+ * `steam_appid.txt`. L'utilisateur dit de quel jeu il s'agit (`identifyFolder`).
+ */
+export function findUnidentifiedFolders(root: string): UnidentifiedFolder[] {
+  return fs
+    .readdirSync(root, { withFileTypes: true })
+    .filter(e => e.isDirectory() && !e.name.startsWith('.') && !GAME_ID_REGEX.test(e.name) && !parseReleaseName(e.name).gameId)
+    .filter(e => {
+      const dir = path.join(root, e.name);
+      return looksLikeGame(dir) && !findSteamGameId(dir);
+    })
+    .map(e => ({ folder: e.name, root, searchName: searchNameFromArchive(e.name) || e.name }))
+    .sort((a, b) => a.folder.localeCompare(b.folder));
+}
+
+/**
+ * Renomme un dossier non identifié en l'ID choisi (`ST…`, `RJ…`), jamais
+ * par-dessus un jeu existant. Le nom est revérifié ici : la liste du renderer
+ * peut être périmée.
+ */
+export function identifyFolder(root: string, folder: string, gameId: string, otherIds: Iterable<string> = []): FolderRenameResult {
+  if (!GAME_ID_REGEX.test(gameId) || !findUnidentifiedFolders(root).some(f => f.folder === folder)) {
+    return { folder, error: tm('Dossier introuvable ou déjà renommé.') };
+  }
+  if (fs.existsSync(path.join(root, gameId)) || [...otherIds].includes(gameId)) {
+    return { folder, error: tm("Un dossier {id} existe déjà (ou plusieurs dossiers portent cet ID) : rien n'a été renommé.", { id: gameId }) };
+  }
+  const { version, dlc } = parseReleaseName(folder);
+  return moveToId(root, { folder, gameId, version, dlc });
+}
+
 /**
  * Renomme les dossiers demandés (noms tels que proposés par
  * `findMisnamedFolders`, revérifiés ici : la liste du renderer peut être
@@ -122,31 +193,9 @@ export function renameMisnamedFolders(destinationFolder: string, folders: string
       results.push({ folder, error: tm("Un dossier {id} existe déjà (ou plusieurs dossiers portent cet ID) : rien n'a été renommé.", { id: candidate.gameId }) });
       continue;
     }
-    const source = path.join(destinationFolder, folder);
-    const target = path.join(destinationFolder, candidate.gameId);
-    try {
-      if (folder.toUpperCase() === candidate.gameId) {
-        const temporary = `${target}.dlsgm-rename`;
-        fs.renameSync(source, temporary);
-        fs.renameSync(temporary, target);
-      } else {
-        if (fs.existsSync(target)) throw new Error(tm('{id} existe déjà.', { id: candidate.gameId }));
-        fs.renameSync(source, target);
-      }
-      done.add(candidate.gameId);
-      results.push({ folder, gameId: candidate.gameId });
-    } catch (error) {
-      results.push({ folder, error: error instanceof Error ? error.message : String(error) });
-      continue;
-    }
-    // Une origine déjà connue (import d'archive) n'est pas remplacée par l'ancien nom du dossier.
-    if (!readInstallInfo(target)) {
-      try {
-        writeInstallInfo(target, { source: folder, version: candidate.version, dlc: candidate.dlc, date: new Date().toISOString() });
-      } catch (error) {
-        console.error(`Origine de ${candidate.gameId} non enregistrée :`, error);
-      }
-    }
+    const result = moveToId(destinationFolder, candidate);
+    if (result.gameId) done.add(result.gameId);
+    results.push(result);
   }
   return results;
 }

@@ -5,6 +5,11 @@ import {
   EMPTY_CHEAT_TABLE,
   SESSION_BEGIN,
   SESSION_END,
+  autorunScript,
+  autorunState,
+  autorunPath,
+  elevatedAutorunCommand,
+  setAutorun,
   TABLE_BACKUPS_DIR,
   backupCheatTable,
   buildSessionTable,
@@ -366,5 +371,46 @@ describe('parseCheatTable', () => {
     expect(await readCheatTable(dir, 'bad.CT')).toBeNull();
     expect(await readCheatTable(dir, '../outside.CT')).toBeNull();
     expect(await readCheatTable(dir, 'absente.CT')).toBeNull();
+  });
+});
+
+describe('fichier autorun', () => {
+  const TABLE = '<CheatTable>\n  <CheatEntries/>\n</CheatTable>\n';
+  it('session sans script dans la table : la demande est laissée à part', () => {
+    const dir = path.join(root, 'cheat-tables');
+    const request = path.join(root, 's', 'pending.txt');
+    writeTree(dir, { 'a.CT': TABLE });
+    const session = prepareCheatSession(dir, 'a.CT', path.join(root, 's'), { pid: 7, processNames: ['Game.exe'] }, request);
+    expect(fs.readFileSync(session, 'utf8')).not.toContain(SESSION_BEGIN);
+    const lines = fs.readFileSync(request, 'utf8').split('\r\n');
+    expect(Number(lines[0])).toBeGreaterThan(Date.now() / 1000);
+    expect(lines.slice(1)).toEqual(['7', path.join(dir, 'a.CT'), 'Game.exe']);
+  });
+
+  it('ne lit que des données dans la demande : rien n’y est exécuté', () => {
+    const script = autorunScript('C:\\Users\\x\\pending.txt');
+    expect(script).not.toMatch(/\b(dofile|loadstring|loadfile|load)\s*\(/);
+    expect(script).toContain('[==[C:\\Users\\x\\pending.txt]==]');
+  });
+
+  it('installé, périmé ou absent ; écrit puis retiré', async () => {
+    const exe = path.join(root, 'Cheat Engine.exe');
+    writeTree(root, { 'Cheat Engine.exe': '', 'autorun/autre.lua': '' });
+    expect(autorunState(exe, 'v2')).toBe('absent');
+    await setAutorun(exe, 'v1');
+    expect(autorunState(exe, 'v2')).toBe('outdated');
+    await setAutorun(exe, 'v2');
+    expect(autorunState(exe, 'v2')).toBe('installed');
+    await setAutorun(exe, null);
+    expect(fs.existsSync(autorunPath(exe))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'autorun', 'autre.lua'))).toBe(true);
+  });
+
+  it('la commande élevée porte le contenu et tient dans une ligne de commande', () => {
+    const command = elevatedAutorunCommand('C:\\CE\\autorun\\dlsgm.lua', autorunScript('C:\\Users\\Un nom assez long\\AppData\\Roaming\\dlsgm\\cheat-engine-sessions\\pending.txt'));
+    expect(command).toContain('-Verb RunAs');
+    expect(command.length).toBeLessThan(30000);
+    const encoded = /'-EncodedCommand','([^']+)'/.exec(command)![1];
+    expect(Buffer.from(encoded, 'base64').toString('utf16le')).toContain('WriteAllBytes');
   });
 });

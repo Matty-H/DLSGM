@@ -513,6 +513,8 @@ export default function App() {
             results={folderRename.results}
             busy={folderRename.busy}
             onRename={folderRename.rename}
+            unidentified={folderRename.unidentified}
+            onIdentify={folderRename.identify}
             onDismiss={folderRename.dismiss}
             onDismissResults={folderRename.dismissResults}
           />
