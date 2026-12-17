@@ -1,8 +1,8 @@
 import type { ExeInfo, FileList, GameComparison, GameSide } from '../../../../shared/ipc-types';
 import { formatBytes } from '../../lib/diskUsage.js';
-import { t } from '../../lib/i18n.js';
+import { t, uiLocale } from '../../lib/i18n.js';
 
-const date = (iso: string) => new Date(iso).toLocaleString();
+const date = (iso: string) => new Date(iso).toLocaleString(uiLocale());
 
 function ExeDetails({ exe }: { exe: ExeInfo }) {
   const info = exe.info;

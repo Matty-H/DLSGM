@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { isGameId } from '../shared/game-source';
 import type { ArchiveImportResult, TrashArchivesResult } from '../shared/ipc-types';
 import { tm } from './i18n';
 
@@ -12,8 +13,6 @@ import { tm } from './i18n';
 
 /** Met un fichier ou un dossier à la corbeille (`shell.trashItem`). */
 export type TrashItem = (target: string) => Promise<void>;
-
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 
 export interface TrashGameFolderDeps {
   isRunning: (gameId: string) => boolean;
@@ -28,7 +27,7 @@ export interface TrashGameFolderDeps {
  * jamais du renderer. `false` : aucun dossier pour cet ID.
  */
 export async function trashGameFolder(gameId: unknown, deps: TrashGameFolderDeps): Promise<boolean> {
-  if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) {
+  if (typeof gameId !== 'string' || !isGameId(gameId)) {
     throw new Error(tm('ID de jeu invalide : {id}', { id: String(gameId) }));
   }
   if (deps.isRunning(gameId)) throw new Error(tm("Le jeu est en cours d'exécution : ferme-le d'abord."));

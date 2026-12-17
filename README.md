@@ -137,7 +137,7 @@ Settings › Display › Interface language. Tags can be shown in English or in 
 <details>
 <summary><b>Is my data sent anywhere?</b></summary>
 <br>
-No. Your library, ratings and play time stay on your computer. DLSGM only contacts DLsite (for game details and pictures) and GitHub (for updates). If you choose an online translation service, only the text to translate is sent to it.
+No. Your library, ratings and play time stay on your computer. DLSGM only contacts DLsite and Steam (for game details, pictures and searches) and GitHub (for updates); the « check my IP address » button of the network settings asks ipinfo.io, only when you click it. If you choose an online translation service, only the text to translate is sent to it.
 </details>
 
 <details>

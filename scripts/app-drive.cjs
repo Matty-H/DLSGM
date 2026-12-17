@@ -4,13 +4,24 @@
  *   npm run build:main && npm run build:renderer
  *   npx electron -r ./scripts/app-drive.cjs . --drive=C:/…/scenario.cjs [--out=C:/…] [--allow=canal,canal]
  *
- * scenario.cjs : module.exports = async ({ click, js, until, shot, wait, window, profile }) => { … };
+ * scenario.cjs : module.exports = async ({ click, js, until, shot, wait, window, profile, fake }) => { … };
  *   click('button[aria-label="Settings"]') ou click({ text: 'Launch' }) ; js('code dans la page') ;
  *   until('condition JS') ; shot('nom') → PNG dans --out (par défaut : le dossier du scénario).
  *
  * L'app est en anglais, R18 floutée, manette ignorée (readme-capture.cjs).
- * Les dossiers de jeux et de travaux restent les vrais : les canaux IPC qui les
- * modifient ou lancent un programme sont bloqués (`--allow` pour en rouvrir un).
+ * Sans bibliothèque factice, les dossiers de jeux et de travaux restent les
+ * vrais : les canaux IPC qui les modifient ou lancent un programme sont bloqués
+ * (`--allow` pour en rouvrir un).
+ *
+ * Bibliothèque factice (à utiliser dès qu'un essai déplace, importe ou met à la
+ * corbeille) : le scénario la déclare, et `run` reçoit ses chemins dans `fake`.
+ *   module.exports.fakeLibrary = {
+ *     libraries: [{ 'jeu.zip': { zip: { 'Game.exe': 'x' } } }, { 'RJ123456/Game.exe': 'y' }],
+ *     cache: { RJ123456: { work_name: 'Faux jeu', age_category: 'ALL_AGES', imagesComplete: true } }
+ *   };
+ * La copie de profil ne pointe alors que vers ces dossiers (réglés avant le
+ * démarrage de l'app, vérifiés avant `run`, voir fake-library.cjs). Les canaux
+ * restent bloqués : les rouvrir par `--allow`.
  * Lancer un jeu : couper d'abord le son de ses processus, jamais le volume du PC
  * (CLAUDE.md, « Real tests that launch a game ») — ce pilote ne le fait pas.
  */
@@ -18,6 +29,7 @@ const { ipcMain } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { wait, useProfileCopy, saveAndReload, assertSafe, prepareWindow, captureMain } = require('./readme-capture.cjs');
+const { createFakeLibraries, assertOnlyFake } = require('./fake-library.cjs');
 
 const BLOCKED = [
   // Programmes et réseau local.
@@ -71,6 +83,8 @@ ipcMain.handle = (channel, listener) =>
     : listener);
 
 const profile = useProfileCopy();
+// Synchrone, avant que l'app n'ouvre ses bases.
+const fake = run.fakeLibrary ? createFakeLibraries(profile, run.fakeLibrary) : null;
 captureMain(profile, async window => {
   await prepareWindow(window);
   await saveAndReload(window, QUIET_SETTINGS);
@@ -101,5 +115,9 @@ captureMain(profile, async window => {
     console.log('capture', file);
   };
 
-  await run({ window, js, click, until, shot, wait, profile });
+  if (fake) {
+    assertOnlyFake(await js('window.electronAPI.getSettings()'), fake);
+    console.log('Bibliothèques factices seules :', fake.roots.join(' | '));
+  }
+  await run({ window, js, click, until, shot, wait, profile, fake });
 });

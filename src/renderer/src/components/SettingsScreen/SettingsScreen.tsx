@@ -204,7 +204,6 @@ function menuSection(target: SettingsSection): SettingsSection {
   return target === 'health' ? 'storage' : target;
 }
 
-/** Ligne de réglage SteamOS : libellé et description à gauche, contrôle à droite. */
 /** Éléments « ignorés » au rangement : les faire reparaître. Rien tant qu'il n'y en a pas. */
 function IgnoredItems({ onRestored }: { onRestored: () => void }) {
   const [count, setCount] = useState(0);
@@ -232,6 +231,7 @@ function IgnoredItems({ onRestored }: { onRestored: () => void }) {
   );
 }
 
+/** Ligne de réglage SteamOS : libellé et description à gauche, contrôle à droite. */
 function SettingRow({ label, description, children }: { label: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-6 border-b border-divider py-4 last:border-0">

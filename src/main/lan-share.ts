@@ -6,6 +6,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { Transform, type Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { isGameId } from '../shared/game-source';
 import type { GameMetadata, LanPeer, LanReceiverStatus, LanSendRequest, LanSendResult, LanTransferProgress } from '../shared/ipc-types';
 import { tm } from './i18n';
 
@@ -48,7 +49,6 @@ const TRANSFER_IDLE_TIMEOUT_MS = 2 * 60_000;
 const SOCKET_IDLE_TIMEOUT_MS = 60_000;
 const PROGRESS_THROTTLE_MS = 200;
 
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 const IMAGE_FILE_REGEX = /^(work_image|sample_\d+)\.jpg$/;
 // Noms refusés par Windows, ou qui y désigneraient autre chose qu'un fichier
 // (flux alternatif via ':', périphériques CON/NUL...).
@@ -438,7 +438,7 @@ export class LanShare {
   private async handleOffer(req: http.IncomingMessage): Promise<{ transferId: string }> {
     const body = await readJsonBody(req, MAX_OFFER_BYTES) as Record<string, unknown>;
     const gameId = body?.gameId;
-    if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) throw new HttpError(400, tm('ID de jeu invalide.'));
+    if (typeof gameId !== 'string' || !isGameId(gameId)) throw new HttpError(400, tm('ID de jeu invalide.'));
     if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > MAX_FILES) {
       throw new HttpError(400, tm('Liste de fichiers invalide.'));
     }
@@ -703,7 +703,7 @@ export class LanShare {
     if (typeof host !== 'string' || !/^[a-zA-Z0-9.\-]{1,253}$/.test(host)) throw new Error(tm('Adresse invalide.'));
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(tm('Port invalide.'));
     if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new Error(tm('Le code doit comporter 6 chiffres.'));
-    if (!Array.isArray(gameIds) || gameIds.length === 0 || gameIds.some(id => typeof id !== 'string' || !GAME_ID_REGEX.test(id))) {
+    if (!Array.isArray(gameIds) || gameIds.length === 0 || gameIds.some(id => typeof id !== 'string' || !isGameId(id))) {
       throw new Error(tm('Sélection de jeux invalide.'));
     }
     if (this.sendAbort) throw new Error(tm('Un envoi est déjà en cours.'));

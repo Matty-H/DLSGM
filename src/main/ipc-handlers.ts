@@ -16,11 +16,14 @@ import { gamePreview } from './game-preview';
 import type { GamePreview } from '../shared/ipc-types';
 import { compareGameFolders } from './game-compare';
 import { createSerialQueue } from '../shared/serial-queue';
-import { importLooseFolder,listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount } from './loose-folder';
+import { importLooseItem, listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount, trashSortedArchive } from './loose-folder';
+import { GameLocks } from './game-lock';
+import { adoptMakerData, replayMakerAdoptions, type MakerIdDeps } from './migrations/maker-id';
+import { isInside } from './paths';
 import type { SortableFolder } from '../shared/ipc-types';
-import type { GameComparison, LooseItem, LooseFolderListing,LooseImportResult, LooseReplaceResult } from '../shared/ipc-types';
+import type { GameComparison, LooseFolderListing,LooseImportResult, LooseReplaceResult } from '../shared/ipc-types';
 import type { GameContentKind } from '../shared/game-content';
-import { isCustomId, steamAppId } from '../shared/game-source';
+import { isCustomId, isGameId, steamAppId } from '../shared/game-source';
 import { customWork } from './custom-game';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughConfiguredVpn, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
@@ -94,10 +97,6 @@ const SANDBOX_LAUNCH_FAILURE_WINDOW_S = 5;
 
 // Sessions gardées dans l'historique d'un jeu (les plus anciennes sortent).
 const MAX_PLAY_SESSIONS = 2000;
-
-// Format des IDs DLsite (ex: RJ123456, RJ01234567). Chaque jeu doit vivre
-// dans un dossier portant exactement cet ID, à la racine du dossier de jeux.
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 
 // Stores NeDB (les anciens formats sont convertis par src/main/migrations
 // avant leur ouverture)
@@ -185,21 +184,27 @@ async function addArchivePassword(password: string): Promise<string[]> {
 const genreTranslations = new GenreTranslations(new Store('translations.db', {}));
 
 /**
- * Rejette tout ID qui n'est pas un ID DLsite : les ID reçus du renderer
- * servent à construire des chemins, un ID du type `..\..` ne doit jamais
- * atteindre `path.join`.
+ * Rejette tout ID qui n'est pas un ID de jeu (dont un ID de cercle) : les ID
+ * reçus du renderer servent à construire des chemins, un ID du type `..\..` ne
+ * doit jamais atteindre `path.join`.
  */
 function assertGameId(gameId: unknown): asserts gameId is string {
-  if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) {
+  if (typeof gameId !== 'string' || !isGameId(gameId)) {
     throw new Error(tm('ID de jeu invalide : {id}', { id: String(gameId) }));
   }
 }
 
-/** Vrai si `child` est `parent` lui-même ou un chemin situé dessous. */
-export function isInside(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+/**
+ * Pour retirer une entrée seulement : accepte aussi un ID de créateur, sous
+ * lequel une ancienne version a pu enregistrer (liste de souhaits, fiche).
+ */
+function assertStoredId(gameId: unknown): asserts gameId is string {
+  if (typeof gameId !== 'string' || !/^[A-Z]{2}\d{6,9}$/.test(gameId)) {
+    throw new Error(tm('ID de jeu invalide : {id}', { id: String(gameId) }));
+  }
 }
+
+export { isInside };
 
 /** Vérification des mises à jour au démarrage, si l'option est active (Paramètres › Mises à jour). */
 export async function runStartupUpdateCheck(getWindow: () => BrowserWindow | null): Promise<void> {
@@ -243,7 +248,7 @@ async function getLibraryRoots(): Promise<string[]> {
 
 /** Le jeu est dans un des dossiers de bibliothèque. */
 async function isGameInLibrary(gameId: string): Promise<boolean> {
-  return GAME_ID_REGEX.test(gameId) && locateGame(await getLibraryRoots(), gameId) !== null;
+  return isGameId(gameId) && locateGame(await getLibraryRoots(), gameId) !== null;
 }
 
 /**
@@ -557,17 +562,9 @@ function publicToolsInfo({ gamePath: _g, installRootAbs: _r, saveLocations, ...i
   return { ...info, saveLocations: saveLocations.map(({ fileFilter: _f, ...location }) => location) };
 }
 
-// Une seule opération de patch à la fois par jeu (double clic, etc.).
-const patchingGames = new Set<string>();
-async function withPatchLock<T>(gameId: string, work: () => Promise<T>): Promise<T> {
-  if (patchingGames.has(gameId)) throw new Error(tm('Une opération de patch est déjà en cours pour ce jeu.'));
-  patchingGames.add(gameId);
-  try {
-    return await work();
-  } finally {
-    patchingGames.delete(gameId);
-  }
-}
+// Patch ou remplacement en cours : une seule opération par jeu (double clic,
+// etc.), et pas de lancement pendant ce temps.
+const gameLocks = new GameLocks(() => tm('Ce jeu est en cours de modification : attends la fin.'));
 
 /**
  * Ajoute la durée d'une session au temps de jeu. Fait côté main, à la fin du
@@ -778,6 +775,8 @@ const macroEnabledGames = new Set<string>();
 const runningGameMacros = new Map<string, GameMacros>();
 // Macros par jeu : base à part, jamais dans le cache des jeux ni en LAN.
 const macroStore = new Store('macros.db', {});
+// Données d'un ID de créateur en cours de reprise (voir migrations/maker-id.ts).
+const makerAdoptionStore = new Store('maker-adoptions.db', {});
 let macroWrites: Promise<unknown> = Promise.resolve();
 
 async function readGameMacros(gameId: string): Promise<GameMacros> {
@@ -917,7 +916,7 @@ function capturesDir(gameId: string): string {
 
 /** Capture servie par `atom://capture/<ID>/<fichier>` (null : refusée ou absente). */
 export function captureFilePath(gameId: string, file: string): string | null {
-  if (!GAME_ID_REGEX.test(gameId) || !isCaptureName(file) || !workspaceRootCache) return null;
+  if (!isGameId(gameId) || !isCaptureName(file) || !workspaceRootCache) return null;
   const full = path.join(capturesDir(gameId), file);
   return isInside(capturesDir(gameId), full) && fs.existsSync(full) ? full : null;
 }
@@ -1729,7 +1728,7 @@ export function setupIpcHandlers(
     (gameId, usage, pending) => getWindow()?.webContents.send('disk-usage-changed', gameId, usage, pending)
   );
   handle('get-disk-usage', async (event: IpcMainInvokeEvent, gameIds: string[], force: boolean): Promise<DiskUsageReport> => {
-    const ids = (Array.isArray(gameIds) ? gameIds : []).filter(id => typeof id === 'string' && GAME_ID_REGEX.test(id));
+    const ids = (Array.isArray(gameIds) ? gameIds : []).filter(id => typeof id === 'string' && isGameId(id));
     const games = await Promise.all(ids.map(async gameId => ({ gameId, dir: await getGameDir(gameId) })));
     await diskScanner.refresh(games, Boolean(force));
     const known: Record<string, GameDiskUsage> = {};
@@ -1857,7 +1856,7 @@ export function setupIpcHandlers(
   });
   handle('get-trigger-zones', () => triggerZones?.getView() ?? null);
   handle('set-game-pixel-trigger', async (event: IpcMainInvokeEvent, gameId: string, enabled: boolean) => {
-    if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) throw new Error(tm('ID de jeu invalide.'));
+    if (typeof gameId !== 'string' || !isGameId(gameId)) throw new Error(tm('ID de jeu invalide.'));
     await cacheStore.update(gameId, () => ({ pixelTriggerEnabled: Boolean(enabled) }));
     // Retiré en pleine surveillance : refreshPixelTrigger repart sans ses zones (ou s'arrête).
     if (enabled) triggerEnabledGames.add(gameId);
@@ -1883,7 +1882,7 @@ export function setupIpcHandlers(
     }
   });
   handle('set-game-pixel-triggers', async (event: IpcMainInvokeEvent, gameId: string, raw: unknown) => {
-    if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) throw new Error(tm('ID de jeu invalide.'));
+    if (typeof gameId !== 'string' || !isGameId(gameId)) throw new Error(tm('ID de jeu invalide.'));
     const triggers = sanitizePixelTriggers(raw);
     await cacheStore.update(gameId, () => ({ pixelTriggers: triggers }));
     gameTriggersChanged(gameId, triggers);
@@ -1913,7 +1912,7 @@ export function setupIpcHandlers(
     hud.setExpanded(Boolean(expanded) && !clicker.getStatus().running);
   });
   handle('set-game-auto-clicker', async (event: IpcMainInvokeEvent, gameId: string, enabled: boolean) => {
-    if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) throw new Error(tm('ID de jeu invalide.'));
+    if (typeof gameId !== 'string' || !isGameId(gameId)) throw new Error(tm('ID de jeu invalide.'));
     await cacheStore.update(gameId, () => ({ autoClickerEnabled: Boolean(enabled) }));
     if (enabled) clickerEnabledGames.add(gameId);
     else clickerEnabledGames.delete(gameId);
@@ -2095,7 +2094,7 @@ export function setupIpcHandlers(
   });
 
   handle('delete-cache-entry', async (event: IpcMainInvokeEvent, gameId: string) => {
-    assertGameId(gameId);
+    assertStoredId(gameId);
     return cacheStore.delete(gameId);
   });
 
@@ -2118,7 +2117,7 @@ export function setupIpcHandlers(
     const roots = await getLibraryRoots();
     const settings = await getSettings();
     for (const gameId of gameIds) {
-      if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) continue;
+      if (typeof gameId !== 'string' || !isGameId(gameId)) continue;
       const gameDir = locateGame(roots, gameId);
       if (!gameDir) continue;
       result[gameId] = await detectGameContent({
@@ -2138,7 +2137,7 @@ export function setupIpcHandlers(
     const roots = await getLibraryRoots();
     const result: Record<string, OsPlatform[]> = {};
     for (const gameId of gameIds) {
-      if (typeof gameId !== 'string' || !GAME_ID_REGEX.test(gameId)) continue;
+      if (typeof gameId !== 'string' || !isGameId(gameId)) continue;
       const dir = locateGame(roots, gameId);
       if (dir) result[gameId] = await detectPlatforms(dir);
     }
@@ -2225,6 +2224,7 @@ export function setupIpcHandlers(
     if (from === target) return { ok: false, error: tm('Le jeu est déjà dans ce dossier.') };
     if (libraryMoving) return { ok: false, error: tm('Un déplacement est déjà en cours.') };
     if (runningGames.has(gameId)) return { ok: false, error: tm("Ferme d'abord le jeu en cours.") };
+    gameLocks.assertFree(gameId);
     libraryMoving = true;
     try {
       const result = await moveLibrary(from, target, {
@@ -2271,7 +2271,10 @@ export function setupIpcHandlers(
   handle('trash-game-folder', (event: IpcMainInvokeEvent, gameId: string) =>
     trashGameFolder(gameId, {
       isRunning: id => runningGames.has(id),
-      locate: async id => locateGame(await getLibraryRoots(), id),
+      locate: async id => {
+        gameLocks.assertFree(id);
+        return locateGame(await getLibraryRoots(), id);
+      },
       trash: target => shell.trashItem(target)
     })
   );
@@ -2296,6 +2299,8 @@ export function setupIpcHandlers(
     const cheatEngine = await cheatEngineLaunch(gameId);
 
     let result: TrackedLaunchResult;
+    // Vérifié ici, sans `await` avant de noter le jeu lancé.
+    gameLocks.assertFree(gameId);
     runningGames.add(gameId);
     // Champs personnels (temps de jeu...) : hors de GameMetadata.
     const entry = ((await cacheStore.get(gameId)) ?? {}) as Record<string, unknown>;
@@ -2407,7 +2412,7 @@ export function setupIpcHandlers(
   });
 
   handle('install-auto-translator', async (event: IpcMainInvokeEvent, gameId: string, targetLanguage: string) => {
-    return withPatchLock(gameId, async () => {
+    return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       await installAutoTranslator(info.gamePath, info.installRootAbs, info.engine, targetLanguage);
       return publicToolsInfo(await getGameToolsInfo(gameId));
@@ -2415,7 +2420,7 @@ export function setupIpcHandlers(
   });
 
   handle('apply-user-patch', async (event: IpcMainInvokeEvent, gameId: string, source: 'zip' | 'folder') => {
-    return withPatchLock(gameId, async () => {
+    return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       const result = await showOpenDialog(source === 'zip'
         ? { title: tm('Patch pour {id}', { id: gameId }), properties: ['openFile'], filters: [{ name: tm('Archive zip'), extensions: ['zip'] }] }
@@ -2430,7 +2435,7 @@ export function setupIpcHandlers(
   });
 
   handle('uninstall-last-patch', async (event: IpcMainInvokeEvent, gameId: string) => {
-    return withPatchLock(gameId, async () => {
+    return gameLocks.run(gameId, async () => {
       const gamePath = await getGameDir(gameId);
       uninstallLastPatch(gamePath);
       return publicToolsInfo(await getGameToolsInfo(gameId));
@@ -2441,7 +2446,7 @@ export function setupIpcHandlers(
   handle('set-renpy-debug', async (event: IpcMainInvokeEvent, gameId: string, enabled: boolean) => {
     assertGameId(gameId);
     if (runningGames.has(gameId)) throw new Error(tm("Le jeu est en cours d'exécution : ferme-le d'abord."));
-    return withPatchLock(gameId, async () => {
+    return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       if (info.engine.engine !== 'renpy') throw new Error(tm("Ce jeu n'est pas un jeu Ren'Py."));
       const installed = findDebugPatch(info.gamePath);
@@ -2613,6 +2618,18 @@ export function setupIpcHandlers(
     return next;
   });
 
+  // --- Jeux qui étaient enregistrés sous un ID de créateur : leurs données suivent le renommage ---
+  const makerDeps = async (): Promise<MakerIdDeps> => ({
+    cache: cacheStore,
+    macros: macroStore,
+    pending: makerAdoptionStore,
+    imgCacheDir: getImgCacheDir(),
+    saveBackupsDir: path.join(app.getPath('userData'), 'save_backups'),
+    workspaceDir: workspaceRoot((await getSettings()).workspaceFolder, app.getPath('documents'))
+  });
+  const adoptFrom = async (folder: string, gameId: string) => adoptMakerData(folder, gameId, await makerDeps());
+  makerDeps().then(replayMakerAdoptions).catch(error => console.error("Reprise des données d'un ID de cercle :", error));
+
   // --- Assistant de renommage des dossiers ---
   handle('find-misnamed-folders', async (): Promise<MisnamedFolder[]> => {
     const roots = (await getLibraryRoots()).filter(root => fs.existsSync(root));
@@ -2633,6 +2650,7 @@ export function setupIpcHandlers(
       const names = folders.filter(f => path.relative(root, path.dirname(path.resolve(f))) === '').map(f => path.basename(f));
       if (names.length > 0) results.push(...renameMisnamedFolders(root, names, [...games.keys()].filter(id => games.get(id) !== root)));
     }
+    for (const result of results) if (result.gameId) await adoptFrom(result.folder, result.gameId);
     return results;
   });
 
@@ -2649,7 +2667,9 @@ export function setupIpcHandlers(
     const target = typeof folderPath === 'string' ? path.resolve(folderPath) : '';
     const root = roots.find(candidate => target && path.relative(candidate, path.dirname(target)) === '');
     if (!root || typeof gameId !== 'string') throw new Error(tm('Liste de dossiers invalide.'));
-    return identifyFolder(root, path.basename(target), gameId, scanLibraryRoots(roots).games.keys());
+    const result = identifyFolder(root, path.basename(target), gameId, scanLibraryRoots(roots).games.keys());
+    if (result.gameId) await adoptFrom(result.folder, result.gameId);
+    return result;
   });
 
   // --- Dossiers en vrac : plusieurs jeux mal rangés dans un dossier ---
@@ -2743,62 +2763,23 @@ export function setupIpcHandlers(
   handle('import-loose-item', (event: IpcMainInvokeEvent, folderPath: unknown, name: unknown, gameId: string, options?: { extract?: boolean; password?: string }): Promise<LooseImportResult> =>
     writeQueue(async () => {
       assertGameId(gameId);
-      const { roots, root, dir, excluded } = await looseContext(folderPath);
-      const item = looseItem(dir, name, excluded);
-      const extract = options?.extract === true;
-      if (!extract && locateGame(roots, gameId)) return { error: tm("{id} est déjà dans la bibliothèque : rien n'a été importé.", { id: gameId }) };
-      if (item.kind === 'folder') {
-        importLooseFolder(item.path, root, gameId);
-        return {};
-      }
+      const context = await looseContext(folderPath);
+      const item = looseItem(context.dir, name, context.excluded);
       const password = options?.password;
       if (password !== undefined && !validArchivePassword(password)) return { error: tm('Mot de passe invalide.') };
-      // Le jeu en place peut porter ce nom ici même (rangement d'un dossier de bibliothèque) :
-      // la copie à comparer est alors extraite à part puis nommée « <ID>_copie ».
-      const installed = locateGame(roots, gameId);
-      const beside = extract && installed !== null && path.relative(installed, path.join(dir, gameId)) === '';
-      const copyName = beside ? `${gameId}_copie` : gameId;
-      if (extract && fs.existsSync(path.join(dir, copyName))) return { error: tm('Un dossier {id} existe déjà ici : compare celui-là.', { id: copyName }) };
-      const destination = beside ? path.join(dir, `.dlsgm-copy-${Date.now()}`) : extract ? dir : root;
-      if (beside) await fs.promises.mkdir(destination);
-      else await removeStaleImports(destination);
       let lastPercent = -1;
-      try {
-        await importArchive(item.path, destination, {
-          gameId,
-          password,
-          passwords: await archivePasswords(),
-          isInLibrary: extract ? undefined : id => locateGame(roots, id) !== null,
-          onProgress: fraction => {
-            const percent = Math.max(0, Math.min(100, Math.floor(fraction * 100)));
-            if (percent !== lastPercent) getWindow()?.webContents.send('loose-folder-progress', (lastPercent = percent));
-          }
-        });
-        if (beside) await fs.promises.rename(path.join(destination, gameId), path.join(dir, copyName));
-      } catch (error) {
-        return { error: error instanceof Error ? error.message : String(error), needsPassword: error instanceof ArchivePasswordError };
-      } finally {
-        if (beside) await fs.promises.rm(destination, { recursive: true, force: true });
-      }
-      // Extraite pour comparer : l'archive reste jusqu'au remplacement.
-      if (extract) return { folder: copyName };
-      return { archiveTrashed: await trashSortedArchive(item) };
+      const result = await importLooseItem(context, item, gameId, { extract: options?.extract === true, password }, {
+        passwords: archivePasswords,
+        trash: trashItem,
+        onProgress: fraction => {
+          const percent = Math.max(0, Math.min(100, Math.floor(fraction * 100)));
+          if (percent !== lastPercent) getWindow()?.webContents.send('loose-folder-progress', (lastPercent = percent));
+        }
+      });
+      if (item.kind === 'folder' && !result.error) await adoptFrom(item.name, gameId);
+      return result;
     })
   );
-
-  /**
-   * Une archive rangée quitte le dossier (corbeille), quel que soit le réglage
-   * d'import : le rangement doit vider le dossier.
-   */
-  const trashSortedArchive = async (item: LooseItem & { path: string }): Promise<boolean> => {
-    try {
-      for (const file of looseItemPaths(item)) await trashItem(file);
-      return true;
-    } catch (error) {
-      console.error('Archive importée non mise à la corbeille :', error);
-      return false;
-    }
-  };
 
   /** Jeu en place et dossier trouvé, pour les comparer ou remplacer. */
   const loosePair = async (folderPath: unknown, name: unknown, gameId: string) => {
@@ -2822,42 +2803,46 @@ export function setupIpcHandlers(
       // Copie extraite d'une archive du dossier : celle-ci est rangée avec elle.
       const origin = readInstallInfo(item.path)?.source;
       const archive = listLooseItems(dir, excluded).find(other => other.kind === 'archive' && other.name === origin);
-      if (runningGames.has(gameId) || patchingGames.has(gameId)) throw new Error(tm("Ce jeu est en cours d'utilisation : ferme-le d'abord."));
-      const patches = readPatches(oldDir).map(patch => patch.name);
-      const settings = await getSettings();
-      let zip: string | null = null;
-      const zipFolder = async (source: string) => {
-        const backupDir = path.join(workspaceRoot(settings.workspaceFolder, app.getPath('documents')), gameId, 'replaced');
-        await fs.promises.mkdir(backupDir, { recursive: true });
-        const target = path.join(backupDir, `${gameId}_${new Date().toISOString().replace(/[:.]/g, '-')}.zip`);
-        const temporary = `${target}.tmp`;
-        try {
-          const result = await extractWith7z({ zipSource: source, zipTarget: temporary });
-          // Code 1 (fichier illisible...) : copie incomplète, on ne remplace pas.
-          if (result.code !== 0) throw new Error(tm("Le zip de l'ancienne version a échoué : rien n'a été remplacé.") + ` ${result.errors.join(' ')}`);
-          await fs.promises.rename(temporary, target);
-        } catch (error) {
-          await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
-          throw error;
-        }
-        zip = target;
-      };
-      const { saves } = await replaceGame(oldDir, item.path, root, gameId, {
-        zipOld: zipOld === true ? zipFolder : undefined,
-        current: async () => {
-          const { installRootAbs, saveLocations } = await gameSaveLocations(gameId, oldDir);
-          // Copie DLSGM des saves en plus (celles hors du dossier du jeu comprises).
-          await createSaveBackup(gameId, saveLocations, 'auto').catch(error => console.error(`Copie des saves de ${gameId} :`, error));
-          return { installRoot: installRootAbs, saves: saveLocations.filter(l => !l.registry) };
-        },
-        installRootOf: dir => {
-          const exe = process.platform === 'win32' ? findExe(dir) : null;
-          return exe ? path.dirname(exe) : dir;
-        },
-        trash: trashItem
+      if (runningGames.has(gameId)) throw new Error(tm("Ce jeu est en cours d'utilisation : ferme-le d'abord."));
+      // Verrouillé pendant tout le remplacement (le zip peut durer des minutes).
+      return gameLocks.run(gameId, async () => {
+        const patches = readPatches(oldDir).map(patch => patch.name);
+        const settings = await getSettings();
+        let zip: string | null = null;
+        const zipFolder = async (source: string) => {
+          const backupDir = path.join(workspaceRoot(settings.workspaceFolder, app.getPath('documents')), gameId, 'replaced');
+          await fs.promises.mkdir(backupDir, { recursive: true });
+          const target = path.join(backupDir, `${gameId}_${new Date().toISOString().replace(/[:.]/g, '-')}.zip`);
+          const temporary = `${target}.tmp`;
+          try {
+            const result = await extractWith7z({ zipSource: source, zipTarget: temporary });
+            // Code 1 (fichier illisible...) : copie incomplète, on ne remplace pas.
+            if (result.code !== 0) throw new Error(tm("Le zip de l'ancienne version a échoué : rien n'a été remplacé.") + ` ${result.errors.join(' ')}`);
+            await fs.promises.rename(temporary, target);
+          } catch (error) {
+            await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+            throw error;
+          }
+          zip = target;
+        };
+        const { saves } = await replaceGame(oldDir, item.path, root, gameId, {
+          zipOld: zipOld === true ? zipFolder : undefined,
+          current: async () => {
+            const { installRootAbs, saveLocations } = await gameSaveLocations(gameId, oldDir);
+            // Copie DLSGM des saves en plus (celles hors du dossier du jeu comprises).
+            await createSaveBackup(gameId, saveLocations, 'auto').catch(error => console.error(`Copie des saves de ${gameId} :`, error));
+            return { installRoot: installRootAbs, saves: saveLocations.filter(l => !l.registry) };
+          },
+          installRootOf: dir => {
+            const exe = process.platform === 'win32' ? findExe(dir) : null;
+            return exe ? path.dirname(exe) : dir;
+          },
+          trash: trashItem
+        });
+        const archiveTrashed = archive ? await trashSortedArchive({ ...archive, path: path.join(dir, archive.name) }, trashItem) : undefined;
+        await adoptFrom(item.name, gameId);
+        return { saves, patches, zip, archiveTrashed };
       });
-      const archiveTrashed = archive ? await trashSortedArchive({ ...archive, path: path.join(dir, archive.name) }) : undefined;
-      return { saves, patches, zip, archiveTrashed };
     })
   );
 
@@ -3287,7 +3272,7 @@ export function setupIpcHandlers(
     return wishlist.add(text);
   });
   handle('remove-from-wishlist', (event: IpcMainInvokeEvent, gameId: string) => {
-    assertGameId(gameId);
+    assertStoredId(gameId);
     return wishlist.remove(gameId);
   });
   handle('refresh-wishlist-item', async (event: IpcMainInvokeEvent, gameId: string) => {

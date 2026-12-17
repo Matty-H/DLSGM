@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { isGameId } from '../shared/game-source';
 import type { LibraryMovePlan, LibraryMoveProgress, LibraryMoveResult } from '../shared/ipc-types';
 
 export type { LibraryMovePlan, LibraryMoveProgress, LibraryMoveResult };
@@ -25,7 +26,6 @@ export type { LibraryMovePlan, LibraryMoveProgress, LibraryMoveResult };
 /** Dossiers temporaires de DLSGM laissés sur place. */
 const SKIPPED = new Set(['.dlsgm-incoming', '.dlsgm-import']);
 const STAGING_PREFIX = '.dlsgm-moving-';
-const GAME_ID_REGEX = /^[A-Z]{2}\d{6,9}$/;
 // Marge gardée sur le disque cible en plus de la taille copiée.
 const FREE_SPACE_MARGIN = 512 * 1024 * 1024;
 
@@ -105,7 +105,7 @@ export async function planLibraryMove(source: string, target: string, only?: str
   if (!sameVolume && freeBytes !== null && freeBytes < bytes + FREE_SPACE_MARGIN) {
     throw new LibraryMoveError('no-space', [String(bytes), String(freeBytes)]);
   }
-  return { entries, gameCount: entries.filter(name => GAME_ID_REGEX.test(name)).length, bytes, sameVolume, freeBytes };
+  return { entries, gameCount: entries.filter(isGameId).length, bytes, sameVolume, freeBytes };
 }
 
 /** Copie récursive vérifiée (taille de chaque fichier). */

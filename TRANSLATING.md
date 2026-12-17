@@ -45,7 +45,7 @@ As soon as the file is in the `locales/` folder, the language appears in the set
 npm run i18n:template de
 ```
 
-Replace `de` with your language code. This creates `locales/de.json` with every text of the app (about 1,100, sorted alphabetically) and an empty translation for each. If the file already exists, the command keeps your translations and adds the new texts only. You don't need `npm install` for this command.
+Replace `de` with your language code. This creates `locales/de.json` with every text of the app (about 1,500, sorted alphabetically) and an empty translation for each. If the file already exists, the command keeps your translations and adds the new texts only. You don't need `npm install` for this command.
 
 **Without Node.js:**
 

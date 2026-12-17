@@ -18,6 +18,12 @@ import type { GameCacheEntry } from './cacheManager.js';
 
 const ipcMessage = (error: unknown) => (error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+/** La fiche sans ce qui décrit une tentative de récupération précédente. */
+function withoutFetchState(entry: GameCacheEntry): GameCacheEntry {
+  const { fetchFailed: _f, needsFetch: _n, error: _e, lastFetchAttempt: _l, failedThroughVpn: _v, ...rest } = entry;
+  return rest as GameCacheEntry;
+}
+
 /**
  * Récupère les métadonnées d'un jeu via un fetch Node direct vers DLsite.
  * Renvoie true si la fiche a été récupérée. `onSaved` est appelé une fois la
@@ -34,7 +40,8 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
       data.addedDate = existingEntry?.addedDate || new Date().toISOString();
     }
 
-    await replaceCacheEntry(gameId, data);
+    // Une fiche en échec peut porter des données personnelles (reprise d'un ID de créateur) : gardées.
+    await replaceCacheEntry(gameId, existingEntry?.fetchFailed ? { ...withoutFetchState(existingEntry), ...data } : data);
     // Un rappel qui échoue (affichage) ne doit pas faire passer la fiche pour un échec de fetch.
     await Promise.resolve(onSaved?.()).catch(error => console.error(error));
 
@@ -62,6 +69,7 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
       return false;
     }
     await replaceCacheEntry(gameId, {
+      ...(existingEntry && withoutFetchState(existingEntry)),
       work_name: gameId,
       error: ipcMessage(error),
       fetchFailed: true,

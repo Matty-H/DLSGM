@@ -7,6 +7,7 @@ import DlsiteResults from './DlsiteResults';
 import { newCustomGameId, steamAppId } from '../../../../shared/game-source';
 import { isMakerOnly, parseDlsiteId } from '../../lib/archiveId.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
+import { createStoreSearch, IDLE_SEARCH, type StoreSearchState } from '../../lib/storeSearch.js';
 import { t } from '../../lib/i18n.js';
 
 export interface ArchiveIdDialogProps {
@@ -33,55 +34,29 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
   const [store, setStore] = useState<'dlsite' | 'steam' | 'custom'>(folder ? 'steam' : 'dlsite');
   // Champ DLsite : un ID, une adresse de page, ou un nom à chercher.
   const [id, setId] = useState(request.searchName);
-  const [dlsiteResults, setDlsiteResults] = useState<DlsiteSearchResult[] | null>(null);
   const [name, setName] = useState(request.searchName);
-  const [results, setResults] = useState<SteamSearchResult[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState('');
+  const [dlsite, setDlsite] = useState<StoreSearchState<DlsiteSearchResult>>(IDLE_SEARCH);
+  const [steam, setSteam] = useState<StoreSearchState<SteamSearchResult>>(IDLE_SEARCH);
+  const [runDlsite] = useState(() => createStoreSearch(setDlsite, ipcErrorMessage));
+  const [runSteam] = useState(() => createStoreSearch(setSteam, ipcErrorMessage));
   const inputRef = useRef<HTMLInputElement>(null);
-  // Seule la dernière recherche lancée s'affiche.
-  const searchRef = useRef(0);
 
   const dlsiteId = parseDlsiteId(id);
 
-  const search = async (term: string) => {
-    if (!term.trim()) return;
-    const current = ++searchRef.current;
-    setSearching(true);
-    setError('');
-    setResults(null);
-    try {
-      const found = await window.electronAPI.searchSteamGames(term);
-      if (current === searchRef.current) setResults(found);
-    } catch (cause) {
-      if (current === searchRef.current) setError(ipcErrorMessage(cause));
-    } finally {
-      if (current === searchRef.current) setSearching(false);
-    }
+  const search = (term: string) => {
+    if (term.trim()) runSteam(() => window.electronAPI.searchSteamGames(term));
   };
 
-  const searchDlsite = async (term: string) => {
-    if (!term.trim()) return;
-    const current = ++searchRef.current;
-    setSearching(true);
-    setError('');
-    setDlsiteResults(null);
-    try {
-      // Les noms des exécutables accompagnent le terme proposé, pas un terme retapé.
-      const found = await window.electronAPI.searchDlsiteGames(term, term === request.searchName ? request.altNames : undefined);
-      if (current === searchRef.current) setDlsiteResults(found);
-    } catch (cause) {
-      if (current === searchRef.current) setError(ipcErrorMessage(cause));
-    } finally {
-      if (current === searchRef.current) setSearching(false);
-    }
+  const searchDlsite = (term: string) => {
+    // Les noms des exécutables accompagnent le terme proposé, pas un terme retapé.
+    if (term.trim()) runDlsite(() => window.electronAPI.searchDlsiteGames(term, term === request.searchName ? request.altNames : undefined));
   };
 
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
     // Le titre tiré du nom de l'archive suffit souvent : cherché d'emblée.
-    if (store === 'steam' && results === null && !searching) search(name);
+    if (store === 'steam' && steam.results === null && !steam.searching) search(name);
   }, [store]);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -168,7 +143,7 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
                 className="input min-w-0 flex-1"
               />
               {!dlsiteId && (
-                <button type="submit" disabled={searching || !id.trim() || isMakerOnly(id)} className="btn">
+                <button type="submit" disabled={dlsite.searching || !id.trim() || isMakerOnly(id)} className="btn">
                   <Search size={15} strokeWidth={2.25} />
                   {t('Chercher')}
                 </button>
@@ -177,13 +152,13 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
             {isMakerOnly(id) && (
               <p className="m-0 text-[13px] text-danger">{t("C'est l'ID d'un cercle, pas d'un jeu : colle celui de la page du jeu.")}</p>
             )}
-            {searching && searchingRow}
-            {error && <p className="m-0 text-[13px] text-danger">{error}</p>}
-            {dlsiteResults?.length === 0 && (
+            {dlsite.searching && searchingRow}
+            {dlsite.error && <p className="m-0 text-[13px] text-danger">{dlsite.error}</p>}
+            {dlsite.results?.length === 0 && (
               <p className="m-0 text-[13px] text-text-secondary">{t("Aucun jeu trouvé : essaie un nom plus court ou le titre japonais, ou colle l'adresse de sa page.")}</p>
             )}
-            {dlsiteResults && dlsiteResults.length > 0 && (
-              <DlsiteResults results={dlsiteResults} blurAdultContent={blurAdultContent} onChoose={result => onAnswer(result.gameId)} />
+            {dlsite.results && dlsite.results.length > 0 && (
+              <DlsiteResults results={dlsite.results} blurAdultContent={blurAdultContent} onChoose={result => onAnswer(result.gameId)} />
             )}
           </>
         ) : (
@@ -200,19 +175,19 @@ export default function ArchiveIdDialog({ request, onAnswer, folder = false, pic
                 spellCheck={false}
                 className="input min-w-0 flex-1"
               />
-              <button type="submit" disabled={searching || !name.trim()} className="btn">
+              <button type="submit" disabled={steam.searching || !name.trim()} className="btn">
                 <Search size={15} strokeWidth={2.25} />
                 {t('Chercher')}
               </button>
             </div>
-            {searching && searchingRow}
-            {error && <p className="m-0 text-[13px] text-danger">{error}</p>}
-            {results?.length === 0 && (
+            {steam.searching && searchingRow}
+            {steam.error && <p className="m-0 text-[13px] text-danger">{steam.error}</p>}
+            {steam.results?.length === 0 && (
               <p className="m-0 text-[13px] text-text-secondary">{t("Aucun jeu trouvé : essaie un nom plus court, ou colle l'adresse de sa page Steam.")}</p>
             )}
-            {results && results.length > 0 && (
+            {steam.results && steam.results.length > 0 && (
               <ul className="m-0 flex min-h-0 max-h-[240px] list-none flex-col gap-1.5 overflow-y-auto p-0">
-                {results.map(result => (
+                {steam.results.map(result => (
                   <li key={result.gameId} className="flex items-center gap-1.5">
                     {/* Steam ne dit pas ici si le jeu est adulte : flouté comme les autres si le réglage le demande. */}
                     <CoverThumb src={result.cover} blur={blurAdultContent} />

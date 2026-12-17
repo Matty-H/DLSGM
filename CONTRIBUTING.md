@@ -69,7 +69,7 @@ Covered in full in [TRANSLATING.md](TRANSLATING.md): adding or completing a lang
 ## Data and privacy
 
 - Data (cache, images, settings, backups) stays in Electron's user data folder.
-- Automatic network requests: DLsite (metadata and images) and GitHub (updates).
+- Automatic network requests: DLsite and Steam (metadata, images and searches) and GitHub (updates). ipinfo.io only on a click.
 - Translation through DeepL or Google: only the recognized text (never the image) is sent; the offline dictionary and the local model send nothing.
 - Proxy passwords and API keys are encrypted with `safeStorage` (DPAPI on Windows).
 - Local network sharing uses unencrypted HTTP.

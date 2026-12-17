@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react';
+import { storePageUrl } from '../../../../shared/game-source';
 import type { DlsiteSearchResult } from '../../../../shared/ipc-types';
 import { t } from '../../lib/i18n.js';
 import CoverThumb from './CoverThumb';
@@ -24,7 +25,7 @@ export default function DlsiteResults({ results, blurAdultContent, onChoose }: D
             <span className="flex-shrink-0 font-mono text-[12px] opacity-70">{result.gameId}</span>
           </button>
           <a
-            href={`https://www.dlsite.com/maniax/work/=/product_id/${result.gameId}.html`}
+            href={storePageUrl(result.gameId)}
             target="_blank"
             rel="noreferrer"
             aria-label={t('Voir la page DLsite')}

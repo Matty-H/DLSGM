@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { isArchiveName } from './archive-import';
 import { folderExeNames } from './exe-names';
 import { parseReleaseName, readInstallInfo, searchNameFromArchive, writeInstallInfo } from './release-names';
 import type { FolderRenameResult, MisnamedFolder, UnidentifiedFolder } from '../shared/ipc-types';
@@ -161,7 +162,7 @@ function holdsSeveralGames(dir: string): boolean {
   } catch {
     return false;
   }
-  if (entries.some(e => e.isFile() && /\.(zip|rar|7z)$|\.part\d+\.exe$/i.test(e.name))) return true;
+  if (entries.some(e => e.isFile() && isArchiveName(e.name))) return true;
   // Un sous-dossier nommé d'après un ID est un jeu, même sans exécutable (jeu HTML).
   return entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && (isGameId(e.name) || looksLikeGame(path.join(dir, e.name)))).length >= 2;
 }
@@ -169,7 +170,8 @@ function holdsSeveralGames(dir: string): boolean {
 /**
  * Dossiers de jeux que rien n'identifie : ni ID dans le nom, ni
  * `steam_appid.txt`. L'utilisateur dit de quel jeu il s'agit (`identifyFolder`).
- * Un dossier nommé d'après un ID de créateur (`RG…`) en fait partie : le nom
+ * Un dossier nommé d'après un ID de créateur (`RG…`) en fait toujours partie,
+ * même sans exécutable (jeu HTML) : sinon il n'apparaîtrait nulle part. Le nom
  * à chercher est alors celui qu'il portait avant (`install.json`).
  */
 export function findUnidentifiedFolders(root: string): UnidentifiedFolder[] {
@@ -178,13 +180,13 @@ export function findUnidentifiedFolders(root: string): UnidentifiedFolder[] {
     .filter(e => e.isDirectory() && !e.name.startsWith('.') && !isGameId(e.name) && !parseReleaseName(e.name).gameId)
     .filter(e => {
       const dir = path.join(root, e.name);
-      return (looksLikeGame(dir) || holdsSeveralGames(dir)) && !findSteamGameId(dir);
+      return (isMakerId(e.name) || looksLikeGame(dir) || holdsSeveralGames(dir)) && !findSteamGameId(dir);
     })
     .map(e => {
       const name = (isMakerId(e.name) && readInstallInfo(path.join(root, e.name))?.source) || e.name;
       const dir = path.join(root, e.name);
       // Dossier en vrac : ses exécutables sont ceux de plusieurs jeux.
-      const altNames = holdsSeveralGames(dir) ? [] : folderExeNames(dir);
+      const altNames = isGameContainer(dir) ? [] : folderExeNames(dir);
       return { folder: e.name, root, searchName: searchNameFromArchive(name) || name, ...(altNames.length > 0 && { altNames }) };
     })
     .sort((a, b) => a.folder.localeCompare(b.folder));

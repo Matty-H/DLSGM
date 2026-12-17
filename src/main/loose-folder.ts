@@ -1,12 +1,14 @@
 import fs from 'fs';
 import path from 'path';
-import { ARCHIVE_EXTENSIONS, archiveVolumes, firstVolume } from './archive-import';
+import { ArchivePasswordError, archiveVolumes, firstVolume, importArchive, isArchiveName, removeStaleImports } from './archive-import';
 import { folderExeNames } from './exe-names';
 import { findSteamGameId, hasExecutable, isGameContainer } from './folder-rename';
 import { contentRoot } from './game-compare';
+import { locateGame } from './library-folders';
+import { isInside } from './paths';
 import { gameIdFromName, parseReleaseName, readInstallInfo, searchNameFromArchive, writeInstallInfo } from './release-names';
 import { isGameId } from '../shared/game-source';
-import type { LooseItem } from '../shared/ipc-types';
+import type { LooseImportResult, LooseItem } from '../shared/ipc-types';
 import { tm } from './i18n';
 
 /**
@@ -95,12 +97,6 @@ export function listLooseItems(dir: string, excluded: string[] = []): LooseItem[
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** `.exe` seul exclu : ce n'est une archive que comme première partie (`.part1.exe`). */
-function isArchiveName(name: string): boolean {
-  const extension = path.extname(name).slice(1).toLowerCase();
-  return ARCHIVE_EXTENSIONS.includes(extension) && (extension !== 'exe' || /\.part\d+\.exe$/i.test(name));
-}
-
 /** Élément demandé par le renderer : seulement un de ceux que la liste propose. */
 export function looseItem(dir: string, name: unknown, excluded: string[] = []): LooseItem & { path: string } {
   const item = listLooseItems(dir, excluded).find(candidate => candidate.name === name);
@@ -139,10 +135,73 @@ export interface OldSave {
   fileFilter?: RegExp;
 }
 
-const isInsideDir = (parent: string, child: string) => {
-  const relative = path.relative(parent, child);
-  return !relative.startsWith('..') && !path.isAbsolute(relative);
-};
+export interface LooseImportDeps {
+  /** Mots de passe mémorisés, essayés après celui saisi. */
+  passwords: () => Promise<string[]>;
+  trash: (target: string) => Promise<void>;
+  onProgress?: (fraction: number) => void;
+}
+
+/**
+ * Une archive rangée quitte le dossier (corbeille, toutes ses parties), quel
+ * que soit le réglage d'import : le rangement doit vider le dossier.
+ */
+export async function trashSortedArchive(item: LooseItem & { path: string }, trash: LooseImportDeps['trash']): Promise<boolean> {
+  try {
+    for (const file of looseItemPaths(item)) await trash(file);
+    return true;
+  } catch (error) {
+    console.error('Archive importée non mise à la corbeille :', error);
+    return false;
+  }
+}
+
+/**
+ * Range un élément sous son ID : un dossier est renommé dans `root`, une
+ * archive extraite dans `root` puis mise à la corbeille. `extract` : extraite
+ * dans le dossier rangé pour être comparée à la copie installée, l'archive
+ * restant jusqu'au remplacement. Si ce dossier est une racine de bibliothèque,
+ * `<racine>/<ID>` serait un jeu (affiché et lancé à la place de celui d'un
+ * autre dossier) : la copie s'appelle alors « <ID>_copie ».
+ */
+export async function importLooseItem(
+  context: { roots: string[]; root: string; dir: string },
+  item: LooseItem & { path: string },
+  gameId: string,
+  { extract = false, password }: { extract?: boolean; password?: string },
+  deps: LooseImportDeps
+): Promise<LooseImportResult> {
+  const { roots, root, dir } = context;
+  const installed = locateGame(roots, gameId);
+  if (!extract && installed) return { error: tm("{id} est déjà dans la bibliothèque : rien n'a été importé.", { id: gameId }) };
+  if (item.kind === 'folder') {
+    importLooseFolder(item.path, root, gameId);
+    return {};
+  }
+  const beside = extract && installed !== null && path.relative(root, dir) === '';
+  const copyName = beside ? `${gameId}_copie` : gameId;
+  if (extract && fs.existsSync(path.join(dir, copyName))) return { error: tm('Un dossier {id} existe déjà ici : compare celui-là.', { id: copyName }) };
+  // L'import nomme toujours le dossier d'après l'ID : extrait à part, puis renommé.
+  const destination = beside ? path.join(dir, `.dlsgm-copy-${Date.now()}`) : extract ? dir : root;
+  if (beside) await fs.promises.mkdir(destination);
+  else await removeStaleImports(destination);
+  try {
+    await importArchive(item.path, destination, {
+      gameId,
+      password,
+      passwords: await deps.passwords(),
+      isInLibrary: extract ? undefined : id => locateGame(roots, id) !== null,
+      onProgress: deps.onProgress
+    });
+    if (beside) await fs.promises.rename(path.join(destination, gameId), path.join(dir, copyName));
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error), needsPassword: error instanceof ArchivePasswordError };
+  } finally {
+    if (beside) await fs.promises.rm(destination, { recursive: true, force: true });
+  }
+  if (extract) return { folder: copyName };
+  return { archiveTrashed: await trashSortedArchive(item, deps.trash) };
+}
 
 /**
  * Recopie dans la nouvelle version les sauvegardes rangées dans le dossier du
@@ -166,11 +225,11 @@ export async function copySaves(
     }
   };
   for (const save of old.saves) {
-    if (!isInsideDir(old.dir, save.path) || !fs.existsSync(save.path)) continue;
-    const target = isInsideDir(old.installRoot, save.path)
+    if (!isInside(old.dir, save.path) || !fs.existsSync(save.path)) continue;
+    const target = isInside(old.installRoot, save.path)
       ? path.join(next.installRoot, path.relative(old.installRoot, save.path))
       : path.join(contentRoot(next.dir), path.relative(contentRoot(old.dir), save.path));
-    if (!isInsideDir(next.dir, target)) continue;
+    if (!isInside(next.dir, target)) continue;
     await copyTree(save.path, target, save.fileFilter);
   }
   return copied;
@@ -188,21 +247,36 @@ export interface ReplaceDeps {
 
 /**
  * Remplace la copie en place (`oldDir`) par le dossier `source`. Dans l'ordre :
- * zip de l'ancienne (si demandé), saves recopiées dans la nouvelle, ancienne à
- * la corbeille, nouvelle renommée. Un échec avant la corbeille laisse
- * l'ancienne intacte. La nouvelle prend sa place si elle est sur le même
- * disque, sinon elle reste dans la bibliothèque du dossier en vrac (`root`).
+ * zip de l'ancienne (si demandé), saves recopiées dans la nouvelle, ancienne
+ * mise de côté (`<ID>_ancien`), nouvelle renommée, puis ancienne à la
+ * corbeille. Tout échec remet l'ancienne à sa place. La nouvelle prend sa
+ * place si elle est sur le même disque, sinon elle reste dans la bibliothèque
+ * du dossier en vrac (`root`), où elle est parfois déjà sous son ID.
  */
 export async function replaceGame(oldDir: string, source: string, root: string, gameId: string, deps: ReplaceDeps): Promise<{ saves: number; target: string }> {
   const sameDisk = path.parse(path.resolve(oldDir)).root.toLowerCase() === path.parse(path.resolve(source)).root.toLowerCase();
   const target = sameDisk ? oldDir : path.join(root, gameId);
-  if (target !== oldDir && fs.existsSync(target)) throw new Error(tm('{id} existe déjà.', { id: gameId }));
+  const moves = path.relative(source, target) !== '';
+  if (moves && target !== oldDir && fs.existsSync(target)) throw new Error(tm('{id} existe déjà.', { id: gameId }));
   const current = await deps.current();
   await deps.zipOld?.(oldDir);
   const copied = await copySaves({ dir: oldDir, ...current }, { dir: source, installRoot: deps.installRootOf(source) });
   const originalName = path.basename(source);
-  await deps.trash(oldDir);
-  fs.renameSync(source, target);
+  let aside = `${oldDir}_ancien`;
+  for (let n = 2; fs.existsSync(aside); n++) aside = `${oldDir}_ancien${n}`;
+  fs.renameSync(oldDir, aside);
+  try {
+    if (moves) fs.renameSync(source, target);
+    try {
+      await deps.trash(aside);
+    } catch (error) {
+      if (moves) fs.renameSync(target, source);
+      throw error;
+    }
+  } catch (error) {
+    fs.renameSync(aside, oldDir);
+    throw error;
+  }
   rememberOrigin(target, originalName);
   return { saves: copied, target };
 }

@@ -1166,6 +1166,8 @@ export interface GameMetadata {
   manuallyEdited?: boolean;
   /** Fiche en échec dont la dernière tentative passait déjà par le VPN : pas refaite automatiquement à chaque scan. */
   failedThroughVpn?: boolean;
+  /** Fiche en échec reprise d'un ID de créateur : le prochain scan la récupère (migrations/maker-id.ts). */
+  needsFetch?: boolean;
 
   addedDate?: string;
 

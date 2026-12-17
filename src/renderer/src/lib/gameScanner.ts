@@ -69,7 +69,8 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
   const cache = await loadCache();
 
   // Nouveaux jeux : récupération des métadonnées.
-  const gamesToFetch = gameFolders.filter(gameId => !cache[gameId]);
+  // `needsFetch` : fiche reprise d'un ID de créateur, encore sans métadonnées.
+  const gamesToFetch = gameFolders.filter(gameId => !cache[gameId] || cache[gameId].needsFetch);
   // Jeux déjà en cache mais dont le téléchargement d'images est incomplet :
   // on retente uniquement les images, sans jamais toucher aux métadonnées.
   // `!== true` (et non `=== false`) pour aussi rattraper les entrées où
@@ -77,7 +78,7 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
   // mais l'appel de téléchargement d'images ayant levé une exception avant
   // que le flag ne soit enregistré) — sinon ces jeux restent bloqués sans
   // image pour toujours, invisibles à la fois du statut "échec" et de ce filtre.
-  const gamesNeedingImages = gameFolders.filter(gameId => cache[gameId] && cache[gameId].imagesComplete !== true);
+  const gamesNeedingImages = gameFolders.filter(gameId => cache[gameId] && !cache[gameId].needsFetch && cache[gameId].imagesComplete !== true);
 
   // Un rappel qui échoue (rechargement de l'affichage) ne doit pas arrêter le
   // scan : les jeux suivants resteraient sans fiche jusqu'au prochain scan.

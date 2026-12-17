@@ -49,6 +49,12 @@ export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'exe'];
 /** Partie d'une archive RAR multi-volumes (`x.part2.rar`, `x.part1.exe`...). */
 const RAR_PART = /^(.*)\.part0*(\d+)\.(rar|exe)$/i;
 
+/** `.exe` seul exclu : ce n'est une archive que comme première partie (`.part1.exe`). */
+export function isArchiveName(name: string): boolean {
+  const extension = path.extname(name).slice(1).toLowerCase();
+  return ARCHIVE_EXTENSIONS.includes(extension) && (extension !== 'exe' || /\.part\d+\.exe$/i.test(name));
+}
+
 /**
  * Archive à ouvrir : pour une archive en plusieurs parties, la première
  * (l'utilisateur peut avoir choisi n'importe laquelle).

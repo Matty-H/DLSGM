@@ -31,16 +31,16 @@ export interface LooseFolderDialogProps {
 /** Une seule opération lourde à la fois, tous dossiers confondus. */
 const queue = createSerialQueue();
 
-/**
- * Rangement d'un dossier qui contient plusieurs jeux (dossiers et archives
- * mélangés) : chacun est identifié (ID du nom, sinon recherche DLsite
- * confirmée par l'utilisateur), puis importé, comparé, substitué à la copie
- * installée, laissé ou mis à la corbeille. Rien ne se range sans ID.
- */
 /** Sort de l'archive rangée ; rien pour un dossier. */
 const archiveMessage = (trashed: boolean | undefined) =>
   trashed === undefined ? '' : trashed ? t('Archive mise à la corbeille.') : t('Archive gardée : la corbeille l’a refusée.');
 
+/**
+ * Rangement d'un dossier qui contient plusieurs jeux (dossiers et archives
+ * mélangés) : chacun est identifié (ID du nom, sinon recherche DLsite
+ * confirmée par l'utilisateur), puis importé, comparé, substitué à la copie
+ * installée, ignoré (« Ignorer ») ou mis à la corbeille. Rien ne se range sans ID.
+ */
 export default function LooseFolderDialog({ path, name, hidden, blurAdultContent, onClose, onChanged, onRemoved, onActivity, onSortFolder }: LooseFolderDialogProps) {
   // Couverture et vrai titre par ID ; null = introuvable.
   const [previews, setPreviews] = useState<Record<string, GamePreview | null>>({});
