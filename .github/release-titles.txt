@@ -23,3 +23,4 @@
 1.9.0 Make yourself at home
 1.10.0 Tables turned
 1.10.1 No more doppelgangers
+1.10.2 Your keys, your rules
