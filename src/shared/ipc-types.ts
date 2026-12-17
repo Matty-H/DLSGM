@@ -993,6 +993,9 @@ export interface UnidentifiedFolder {
   altNames?: string[];
 }
 
+/** Constats du bilan qui portent sur un jeu affiché (badge de sa jaquette). */
+export type GameProblemsReport = Pick<LibraryHealthReport, 'noExecutable' | 'fetchFailed' | 'missingImages' | 'brokenPatches' | 'duplicates'>;
+
 /** Bilan de santé de la bibliothèque (src/main/library-health.ts) : constats seulement, rien n'est corrigé d'office. */
 export interface LibraryHealthReport {
   checkedAt: string;
@@ -1478,6 +1481,8 @@ export interface ElectronAPI {
   identifyFolder(folderPath: string, gameId: string): Promise<FolderRenameResult>;
   /** Bilan de santé de la bibliothèque (constats seulement). */
   checkLibraryHealth(): Promise<LibraryHealthReport>;
+  /** Les seuls constats par jeu du bilan. */
+  detectGameProblems(): Promise<GameProblemsReport>;
 
   /** Copie cache.db dans userData/db_backups (5 dernières gardées) ; renvoie le chemin de la copie. */
   snapshotCache(): Promise<string>;

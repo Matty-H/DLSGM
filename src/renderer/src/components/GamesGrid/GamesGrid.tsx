@@ -22,6 +22,8 @@ export interface GamesGridItem {
 export interface GamesGridProps {
   games: GamesGridItem[];
   runningGames: Set<string>;
+  /** Problèmes par jeu (lib/gameProblems). */
+  gameProblems: Record<string, string[]>;
   focusedGameId: string | null;
   blurAdultContent: boolean;
   revealedGames: Set<string>;
@@ -40,6 +42,7 @@ export interface GamesGridProps {
 export default function GamesGrid({
   games,
   runningGames,
+  gameProblems,
   focusedGameId,
   blurAdultContent,
   revealedGames,
@@ -147,6 +150,7 @@ export default function GamesGrid({
           gameData={data}
           imageSrc={getWorkImageSrc(id)}
           isRunning={runningGames.has(id)}
+          problems={gameProblems[id]}
           isFocused={focusedGameId === id}
           isBlurred={isAdultBlurred(data.age_category, blurAdultContent, revealedGames.has(id))}
           onOpenInfo={onOpenInfo}

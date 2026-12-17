@@ -14,6 +14,8 @@ export interface GameCardProps {
   gameData: any;
   imageSrc: string;
   isRunning: boolean;
+  /** Problèmes identifiés, un par ligne (lib/gameProblems) : triangle rouge, détail au survol. */
+  problems?: string[];
   /** Jaquette ciblée par la navigation clavier (halo SteamOS). */
   isFocused: boolean;
   isBlurred: boolean;
@@ -40,6 +42,7 @@ export default function GameCard({
   gameData,
   imageSrc,
   isRunning,
+  problems = [],
   isFocused,
   isBlurred,
   onOpenInfo,
@@ -118,10 +121,14 @@ export default function GameCard({
       )}
 
       <div className="absolute left-2 top-2 flex gap-1">
-        {gameData.fetchFailed && (
-          <span className="flex items-center gap-1 rounded-sm bg-danger px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
-            <TriangleAlert size={11} strokeWidth={2.5} />
-            {t('Échec sync')}
+        {problems.length > 0 && (
+          <span
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-danger text-white shadow-md ring-2 ring-black/30"
+            title={problems.join('\n')}
+            aria-label={problems.join(', ')}
+            role="img"
+          >
+            <TriangleAlert size={15} strokeWidth={2.5} />
           </span>
         )}
         {isRunning && (

@@ -4,7 +4,7 @@ import { makeTempDir, removeTempDir, writeTree } from '../helpers';
 
 vi.mock('electron', () => ({ app: { getPath: () => '' } }));
 
-import { checkLibraryHealth } from '../../src/main/library-health';
+import { checkLibraryHealth, findGameProblems } from '../../src/main/library-health';
 import type { GameMetadata } from '../../src/shared/ipc-types';
 
 let root: string;
@@ -97,6 +97,18 @@ describe('checkLibraryHealth', () => {
       { gameId: 'RJ01000001', patchId: '1', name: 'Traduction', missingFiles: ['tl/a.txt'], missingBackups: [], isLast: false },
       { gameId: 'RJ01000001', patchId: '2', name: 'Fix', missingFiles: ['fix.dll'], missingBackups: [], isLast: true }
     ]);
+  });
+
+  it('gives the library badges the same per-game findings as the full check', async () => {
+    writeTree(library, { 'RJ01000001/data.bin': 'x', 'RJ01000002/Game.exe': 'x' });
+    const input = {
+      libraryRoots: [library],
+      cache: { RJ01000001: entry(), RJ01000002: { work_name: 'x', fetchFailed: true } as GameMetadata },
+      imgCacheDir: imgCache,
+      platform: 'win32' as const
+    };
+    const { noExecutable, fetchFailed, missingImages, brokenPatches, duplicates } = checkLibraryHealth(input);
+    expect(await findGameProblems(input)).toEqual({ noExecutable, fetchFailed, missingImages, brokenPatches, duplicates });
   });
 
   it('looks at every library folder, reports duplicates and unplugged folders', () => {

@@ -119,6 +119,7 @@ const electronAPI: ElectronAPI = {
   findUnidentifiedFolders: () => ipcRenderer.invoke('find-unidentified-folders'),
   identifyFolder: (folderPath, gameId) => ipcRenderer.invoke('identify-folder', folderPath, gameId),
   checkLibraryHealth: () => ipcRenderer.invoke('check-library-health'),
+  detectGameProblems: () => ipcRenderer.invoke('detect-game-problems'),
   onArchiveImportProgress: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ArchiveImportProgress) => callback(progress);
     ipcRenderer.on('archive-import-progress', listener);

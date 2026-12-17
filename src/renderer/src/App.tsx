@@ -42,6 +42,7 @@ import { useFileDropGuard } from './hooks/useFileDropGuard';
 import { useLanShare } from './hooks/useLanShare';
 import { applyAnimationsSetting } from './hooks/animations';
 import { useNewGames } from './hooks/useNewGames';
+import { useGameProblems } from './hooks/useGameProblems';
 import { collectAllCategories, collectAllGenres } from './lib/metadataManager.js';
 import { matchesFilters, compareGames, type CreatorFilter } from './lib/filterManager.js';
 import { addCollection, buildShelves, collectionFilterOptions, normalizeCollectionFilter, type Shelf } from './lib/collections.js';
@@ -189,6 +190,8 @@ export default function App() {
   // Jeux arrivés depuis le premier affichage (import, réception) : jaquette mise en avant à son entrée.
   const presentGameIds = useMemo(() => presentGames.map(game => game.id), [presentGames]);
   const newGameIds = useNewGames(presentGameIds, (library.status === 'ok' || library.status === 'empty') && !library.bulkScan);
+  // Triangle rouge des jaquettes : revu après un scan, et au retour d'une page de jeu ou des réglages (patchs, corrections).
+  const gameProblems = useGameProblems(presentGames, library.scanning, `${activeTab}:${selectedGameId === null}`);
   const libraryCircles = useMemo(() => collectLibraryCircles(presentGames), [presentGames]);
   const homeShelves = settings?.homeShelves;
   const shelves = useMemo(
@@ -573,6 +576,7 @@ export default function App() {
               <GamesGrid
                 games={displayedGames}
                 runningGames={library.runningGames}
+                gameProblems={gameProblems}
                 focusedGameId={focusedGameId}
                 blurAdultContent={settings?.blurAdultContent ?? true}
                 revealedGames={revealedGames}
@@ -627,6 +631,7 @@ export default function App() {
           shelves={shelves}
           isLibraryEmpty={library.status !== 'loading' && presentGames.length === 0}
           runningGames={library.runningGames}
+          gameProblems={gameProblems}
           blurAdultContent={settings?.blurAdultContent ?? true}
           steamRatio={settings?.steamCardRatio !== false}
           revealedGames={revealedGames}

@@ -21,6 +21,7 @@ export function useGamesLibrary() {
   // s'affichent un par un sans être des arrivées (lib/newGames.ts).
   const [bulkScan, setBulkScan] = useState(false);
   const scanningRef = useRef(false);
+  const [scanning, setScanning] = useState(false);
   // Scan demandé pendant un scan (ex: jeu reçu en réseau local) : relancé à
   // la fin du scan en cours au lieu d'être ignoré.
   const rescanPendingRef = useRef(false);
@@ -37,6 +38,7 @@ export function useGamesLibrary() {
       return;
     }
     scanningRef.current = true;
+    setScanning(true);
     try {
       do {
         rescanPendingRef.current = false;
@@ -66,6 +68,7 @@ export function useGamesLibrary() {
       } while (rescanPendingRef.current);
     } finally {
       scanningRef.current = false;
+      setScanning(false);
       // Après le dernier rechargement : le contenu final sert de référence à useNewGames.
       setBulkScan(false);
     }
@@ -169,6 +172,7 @@ export function useGamesLibrary() {
     gameFolders,
     status,
     bulkScan,
+    scanning,
     runningGames,
     isAnyGameRunning,
     rescan,

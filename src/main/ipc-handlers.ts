@@ -35,7 +35,7 @@ import { ARCHIVE_EXTENSIONS, ArchivePasswordError, archiveVolumes, extractWith7z
 import { findMisnamedFolders, findUnidentifiedFolders, identifyFolder, renameMisnamedFolders } from './folder-rename';
 import { detectPlatforms } from './game-platforms';
 import { findExe, findMacApp } from './executables';
-import { checkLibraryHealth } from './library-health';
+import { checkLibraryHealth, findGameProblems } from './library-health';
 import { libraryRoots, locateGame, rootOf, sanitizeExtraFolders, scanLibraryRoots } from './library-folders';
 import { rpgMakerDebugLaunch } from './engine-debug';
 import { LibraryMoveError, moveLibrary, planLibraryMove } from './library-move';
@@ -2873,6 +2873,15 @@ export function setupIpcHandlers(
       platform: process.platform
     });
   });
+
+  handle('detect-game-problems', async () =>
+    findGameProblems({
+      libraryRoots: await getLibraryRoots(),
+      cache: await cacheStore.getAll() as Record<string, GameMetadata>,
+      imgCacheDir: getImgCacheDir(),
+      platform: process.platform
+    })
+  );
 
   // Corbeille plutôt que suppression définitive : récupérable en cas d'erreur.
   handle('trash-imported-archives', async (event: IpcMainInvokeEvent, importIds: string[]): Promise<TrashArchivesResult> => {

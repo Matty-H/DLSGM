@@ -5,7 +5,7 @@ import { findMisnamedFolders } from './folder-rename';
 import { readPatches } from './game-tools';
 import { scanLibraryRoots } from './library-folders';
 import { isGameId } from '../shared/game-source';
-import type { GameMetadata, LibraryHealthReport } from '../shared/ipc-types';
+import type { GameMetadata, GameProblemsReport, LibraryHealthReport } from '../shared/ipc-types';
 
 /**
  * Bilan de santé de la bibliothèque : liste ce qui cloche, sans rien
@@ -79,6 +79,62 @@ function missingImages(gameImgDir: string, entry: GameMetadata): { cover: boolea
   return { cover, samples };
 }
 
+/** Ajoute au bilan les constats d'un jeu. */
+function checkGame(
+  report: GameProblemsReport,
+  gameId: string,
+  gameDir: string,
+  entry: GameMetadata | undefined,
+  imgCacheDir: string,
+  platform: NodeJS.Platform
+): void {
+  if (!entry) return; // pas encore récupéré : le prochain scan s'en charge
+
+  if (entry.fetchFailed) {
+    report.fetchFailed.push({ gameId, error: entry.error ?? null });
+  } else {
+    const missing = missingImages(path.join(imgCacheDir, gameId), entry);
+    if (missing.cover || missing.samples > 0 || entry.imagesComplete === false) {
+      report.missingImages.push({ gameId, ...missing });
+    }
+  }
+
+  const exe = checkExecutable(gameDir, entry, platform);
+  if (exe) report.noExecutable.push({ gameId, ...exe });
+
+  const patches = readPatches(gameDir);
+  patches.forEach((patch, index) => {
+    // Le .rpyc du mode debug Ren'Py n'existe qu'après le premier lancement.
+    const missingFiles = patch.added.filter(rel => !exists(path.join(gameDir, rel)) && !(patch.kind === 'debug' && rel.endsWith('.rpyc')));
+    const backupDir = path.join(gameDir, '.dlsgm', 'backup', patch.id);
+    const missingBackups = patch.overwritten.filter(rel => !exists(path.join(backupDir, rel)));
+    if (missingFiles.length > 0 || missingBackups.length > 0) {
+      report.brokenPatches.push({
+        gameId,
+        patchId: patch.id,
+        name: patch.name,
+        missingFiles,
+        missingBackups,
+        isLast: index === patches.length - 1
+      });
+    }
+  });
+}
+
+/**
+ * Les seuls constats par jeu, pour les badges de la bibliothèque : la main est
+ * rendue entre deux jeux, l'app ne se fige pas sur une grosse bibliothèque.
+ */
+export async function findGameProblems({ libraryRoots, cache, imgCacheDir, platform }: LibraryHealthInput): Promise<GameProblemsReport> {
+  const scan = scanLibraryRoots(libraryRoots);
+  const report: GameProblemsReport = { noExecutable: [], fetchFailed: [], missingImages: [], brokenPatches: [], duplicates: scan.duplicates };
+  for (const [gameId, root] of scan.games) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    checkGame(report, gameId, path.join(root, gameId), cache[gameId], imgCacheDir, platform);
+  }
+  return report;
+}
+
 export function checkLibraryHealth({ libraryRoots, cache, imgCacheDir, platform }: LibraryHealthInput): LibraryHealthReport {
   const scan = scanLibraryRoots(libraryRoots);
   const folders = [...scan.games.keys()];
@@ -97,39 +153,7 @@ export function checkLibraryHealth({ libraryRoots, cache, imgCacheDir, platform 
   };
 
   for (const gameId of folders.sort()) {
-    const gameDir = path.join(scan.games.get(gameId)!, gameId);
-    const entry = cache[gameId];
-    if (!entry) continue; // pas encore récupéré : le prochain scan s'en charge
-
-    if (entry.fetchFailed) {
-      report.fetchFailed.push({ gameId, error: entry.error ?? null });
-    } else {
-      const missing = missingImages(path.join(imgCacheDir, gameId), entry);
-      if (missing.cover || missing.samples > 0 || entry.imagesComplete === false) {
-        report.missingImages.push({ gameId, ...missing });
-      }
-    }
-
-    const exe = checkExecutable(gameDir, entry, platform);
-    if (exe) report.noExecutable.push({ gameId, ...exe });
-
-    const patches = readPatches(gameDir);
-    patches.forEach((patch, index) => {
-      // Le .rpyc du mode debug Ren'Py n'existe qu'après le premier lancement.
-      const missingFiles = patch.added.filter(rel => !exists(path.join(gameDir, rel)) && !(patch.kind === 'debug' && rel.endsWith('.rpyc')));
-      const backupDir = path.join(gameDir, '.dlsgm', 'backup', patch.id);
-      const missingBackups = patch.overwritten.filter(rel => !exists(path.join(backupDir, rel)));
-      if (missingFiles.length > 0 || missingBackups.length > 0) {
-        report.brokenPatches.push({
-          gameId,
-          patchId: patch.id,
-          name: patch.name,
-          missingFiles,
-          missingBackups,
-          isLast: index === patches.length - 1
-        });
-      }
-    });
+    checkGame(report, gameId, path.join(scan.games.get(gameId)!, gameId), cache[gameId], imgCacheDir, platform);
   }
 
   for (const root of libraryRoots) {

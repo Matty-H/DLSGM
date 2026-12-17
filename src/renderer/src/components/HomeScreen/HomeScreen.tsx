@@ -10,6 +10,8 @@ export interface HomeScreenProps {
   /** Aucun jeu dans la bibliothèque (dossier vide ou non configuré). */
   isLibraryEmpty: boolean;
   runningGames: Set<string>;
+  /** Problèmes par jeu (lib/gameProblems). */
+  gameProblems: Record<string, string[]>;
   blurAdultContent: boolean;
   /** Réglage « Vignettes Steam au format Steam ». */
   steamRatio: boolean;
@@ -37,6 +39,7 @@ export default function HomeScreen({
   shelves,
   isLibraryEmpty,
   runningGames,
+  gameProblems,
   blurAdultContent,
   steamRatio,
   revealedGames,
@@ -99,6 +102,7 @@ export default function HomeScreen({
                     gameData={data}
                     imageSrc={getWorkImageSrc(id)}
                     isRunning={runningGames.has(id)}
+                    problems={gameProblems[id]}
                     isFocused={false}
                     isBlurred={isAdultBlurred(data.age_category, blurAdultContent, revealedGames.has(id))}
                     onOpenInfo={onOpenGame}
