@@ -1,6 +1,6 @@
 {
   "name": "dlsgm",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "main": "dist/main/main/main.js",
   "scripts": {
     "test": "vitest run",

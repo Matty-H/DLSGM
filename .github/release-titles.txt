@@ -21,3 +21,4 @@
 1.8.0 Full Steam ahead
 1.8.1 Who are you?
 1.9.0 Make yourself at home
+1.10.0 Tables turned
