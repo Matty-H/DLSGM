@@ -125,7 +125,10 @@ export default function GameInfoDetails({
   const options: string[] = Array.isArray(gameData.options) ? gameData.options : [];
   const circle: string | null =
  typeof gameData.circle === 'string' && gameData.circle ? gameData.circle : null;
-  const creator = circle || joinIfArray(gameData.author) || t('Créateur non disponible');
+  // Les jeux des marques (VJ) n'ont pas de cercle mais une marque.
+  const brand: string | null = !circle && typeof gameData.brand === 'string' && gameData.brand ? gameData.brand : null;
+  const maker = circle || brand;
+  const creator = gameData.publisher || joinIfArray(gameData.author) || t('Créateur non disponible');
   const collectionIds = gameCollectionIds(gameData);
   const ruleCollectionIds = collections.filter(c => isInCollectionByRulesOnly(gameData, c, genreNames)).map(c => c.id);
   const sessions: PlaySession[] = Array.isArray(gameData.playSessions) ? gameData.playSessions : [];
@@ -204,14 +207,20 @@ export default function GameInfoDetails({
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-bg to-transparent" />
         <div className="pointer-events-none absolute bottom-5 left-8 right-8 [text-shadow:0_2px_12px_rgba(0,0,0,0.85)]">
-          {circle ? (
+          {maker ? (
             <button
               type="button"
-              onClick={() => onCreatorClick({ field: 'circle', value: circle, makerId: gameData.maker_id, otherNames: [gameData.circle_en] })}
-              title={t('Voir les œuvres de ce cercle')}
+              onClick={() =>
+                onCreatorClick(
+                  circle
+                    ? { field: 'circle', value: circle, makerId: gameData.maker_id, otherNames: [gameData.circle_en] }
+                    : { field: 'brand', value: maker, makerId: gameData.maker_id }
+                )
+              }
+              title={circle ? t('Voir les œuvres de ce cercle') : t('Voir les œuvres liées à {name}', { name: maker })}
               className="section-title pointer-events-auto cursor-pointer text-text-secondary hover:text-text hover:underline"
             >
-              {circle}
+              {maker}
             </button>
           ) : (
             <div className="section-title text-text-secondary">{creator}</div>

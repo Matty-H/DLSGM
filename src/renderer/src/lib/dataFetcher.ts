@@ -135,17 +135,36 @@ export async function retryFailedThroughVpn(
  * échoue ; rien n'est alors modifié.
  */
 export async function updateEntryMetadata(gameId: string, options?: { viaVpn?: boolean }): Promise<boolean> {
-  const { work_image: _cover, sample_images: _samples, ...metadata } = await window.electronAPI.fetchGameMetadata(gameId, ...(options ? [options] : []));
-  return updateCacheEntry(gameId, keepKnownTranslations(gameId, metadata));
+  const { work_image: _cover, sample_images: samples, ...metadata } = await window.electronAPI.fetchGameMetadata(gameId, ...(options ? [options] : []));
+  // Images d'exemple jamais obtenues (page DLsite mal lue) : les ajouter ne
+  // remplace rien. Une liste vide, elle, peut avoir été vidée à la main.
+  const missing = samples?.length && (await loadCache())[gameId]?.sample_images == null ? samples : null;
+  const saved = await updateCacheEntry(gameId, {
+    ...keepKnownFields(gameId, metadata),
+    ...(missing ? { sample_images: missing, imagesComplete: false } : {})
+  });
+  if (saved && missing) {
+    // En échec, `imagesComplete` reste à false : le scan suivant reprendra.
+    const imagesComplete = await window.electronAPI
+      .downloadGameImages(gameId, (await loadCache())[gameId], options)
+      .catch(() => false);
+    await updateCacheEntry(gameId, { imagesComplete });
+  }
+  return saved;
 }
 
+// Une œuvre ne perd pas son créateur ni ses genres : à `null`, ils n'ont pas
+// été obtenus (page retirée ou réservée aux comptes DLsite).
+const LASTING_FIELDS = ['circle', 'brand', 'publisher', 'label', 'maker_id', 'genre', 'file_format', 'file_size', 'description'];
+
 /**
- * Une requête anglaise en échec laisse ses champs à `null` : retirés de la
- * mise à jour, pour ne pas effacer ce qu'on connaissait. Chez Steam les
- * langues du jeu viennent aussi de cette requête (chez DLsite, de la japonaise).
+ * Retire de la mise à jour les champs non obtenus (ceux-ci, et les traductions
+ * d'une requête anglaise en échec), pour ne pas effacer ce qu'on connaissait.
+ * Chez Steam les langues du jeu viennent aussi de cette requête (chez DLsite,
+ * de la japonaise).
  */
-function keepKnownTranslations<T extends object>(gameId: string, metadata: T): T {
-  const fields = ['work_name_en', 'circle_en', ...(steamAppId(gameId) !== null ? ['language'] : [])];
+function keepKnownFields<T extends object>(gameId: string, metadata: T): T {
+  const fields = [...LASTING_FIELDS, 'work_name_en', 'circle_en', ...(steamAppId(gameId) !== null ? ['language'] : [])];
   return Object.fromEntries(Object.entries(metadata).filter(([key, value]) => value !== null || !fields.includes(key))) as T;
 }
 
@@ -172,7 +191,7 @@ export async function refetchGameMetadata(gameId: string): Promise<boolean> {
 
   // imagesComplete à false d'abord : si l'app s'arrête pendant le
   // téléchargement, le scan suivant reprendra les images.
-  const saved = await updateCacheEntry(gameId, { ...keepKnownTranslations(gameId, data), fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false });
+  const saved = await updateCacheEntry(gameId, { ...keepKnownFields(gameId, data), fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false });
   if (!saved) throw new Error(`Aucune fiche en cache pour ${gameId}.`);
 
   let imagesComplete = false;

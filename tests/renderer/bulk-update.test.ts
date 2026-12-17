@@ -75,6 +75,27 @@ describe('updateAllMetadata', () => {
     expect(cache.RJ5).toEqual({ work_name: 'Retiré de DLsite', circle: 'cat 3', author: ['猫3'] });
   });
 
+  it('ajoute les images d’exemple à une fiche qui n’en a jamais eu', async () => {
+    cache = { RJ1: { work_name: 'Page mal lue', sample_images: null } };
+    const api = installElectronApi(async () => ({ work_name: 'Titre', sample_images: ['//img/a.jpg'] }));
+    const download = vi.fn(async () => true);
+    Object.assign(api, { downloadGameImages: download });
+
+    await updateAllMetadata();
+
+    expect(download).toHaveBeenCalledOnce();
+    expect(cache.RJ1).toMatchObject({ sample_images: ['//img/a.jpg'], imagesComplete: true });
+  });
+
+  it('une page retirée ne vide pas le cercle ni les genres connus', async () => {
+    cache = { RJ1: { work_name: 'Connu', circle: '猫3', genre: ['3D作品'] } };
+    installElectronApi(async () => ({ work_name: 'Connu', circle: null, genre: null }));
+
+    await updateAllMetadata();
+
+    expect(cache.RJ1).toMatchObject({ circle: '猫3', genre: ['3D作品'] });
+  });
+
   // Régression : la requête anglaise en échec (null) effaçait les traductions déjà connues.
   it('une requête anglaise en échec ne vide pas les champs anglais connus', async () => {
     cache = {

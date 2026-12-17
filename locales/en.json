@@ -1424,6 +1424,7 @@
     "OCR arrêté (code {code})": "OCR stopped (code {code})",
     "Ouvrir DLSGM": "Open DLSGM",
     "Ouvrir la page de téléchargement": "Open the download page",
+    "Page DLsite illisible pour {id} : le site a peut-être changé, vérifie que DLSGM est à jour.": "Unreadable DLsite page for {id}: the site may have changed, check that DLSGM is up to date.",
     "Pas assez d'espace libre sur le disque de destination.": "Not enough free space on the destination drive.",
     "Patch introuvable.": "Patch not found.",
     "Patch invalide : désinstallation refusée.": "Invalid patch: uninstall refused.",

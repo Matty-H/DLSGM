@@ -239,10 +239,10 @@ for (const parser of ROW_PARSERS) {
 const DESC_EN = /"DLsite.*DLsite!$/;
 const DESC_JP = /「DLsite[^」]*」.*「DLsite[^」]*」!$/;
 
-function parseWorkOutlineRow($: cheerio.CheerioAPI, tr: Element, details: HtmlDetails): void {
-  const $tr = $(tr);
-  const th = $tr.find('th').first();
-  const td = $tr.find('td').first();
+/** Une ligne « libellé → valeur » : `th`/`td` (ancienne page) ou `dt`/`dd` (page refaite fin 2026). */
+function parseWorkOutlineRow($: cheerio.CheerioAPI, row: Element, details: HtmlDetails): void {
+  const th = $(row).find('th, dt').first();
+  const td = $(row).find('td, dd').first();
   if (th.length === 0 || td.length === 0) return;
 
   const headerText = unescapeText(th.text());
@@ -261,19 +261,23 @@ function parseWorkOutlineRow($: cheerio.CheerioAPI, tr: Element, details: HtmlDe
       break;
     }
     case 'maker': {
-      const span = td.find('span.maker_name').first();
-      if (span.length > 0) (details as Record<string, unknown>)[parser.field] = unescapeText(span.text());
+      const name = td.find('span.maker_name, .c-productInfo__makerName').first();
+      if (name.length > 0) (details as Record<string, unknown>)[parser.field] = unescapeText(name.text());
       // Identifiant du cercle / de la marque (RG..., BG...) : le même quelle
       // que soit la langue, contrairement au nom ("cat 3" / "猫3").
       if (parser.field === 'circle' || parser.field === 'brand') {
-        const makerId = /maker_id\/([A-Z]{2}\d+)/.exec(span.find('a').attr('href') ?? '')?.[1];
+        // Le nom est le lien lui-même (page refaite) ou le contient (ancienne).
+        const href = name.attr('href') ?? name.find('a').attr('href') ?? '';
+        const makerId = /maker_id\/([A-Z]{2}\d+)/.exec(href)?.[1];
         if (makerId && !details.maker_id) details.maker_id = makerId;
       }
       break;
     }
     case 'list': {
       const links = td.find('a').toArray();
-      (details as Record<string, unknown>)[parser.field] = links.map(a => unescapeText($(a).text()));
+      // Le format de fichier n'a plus de liens, seulement des étiquettes.
+      const items = links.length > 0 ? links : td.find('span[class*="label_"]').toArray();
+      (details as Record<string, unknown>)[parser.field] = items.map(item => unescapeText($(item).text()));
       if (parser.field === 'genre') {
         details.genre_ids = links.map(a => /\/genre\/(\d+)\//.exec($(a).attr('href') ?? '')?.[1] ?? '');
       }
@@ -286,6 +290,45 @@ function parseWorkOutlineRow($: cheerio.CheerioAPI, tr: Element, details: HtmlDe
   }
 }
 
+interface StructuredProduct {
+  '@type'?: string;
+  image?: unknown;
+  brand?: { name?: string; url?: string };
+}
+
+/** Bloc JSON-LD « Product » de la page refaite. */
+function structuredProduct($: cheerio.CheerioAPI): StructuredProduct | null {
+  for (const script of $('script[type="application/ld+json"]').toArray()) {
+    try {
+      const data = JSON.parse($(script).text()) as StructuredProduct;
+      if (data['@type'] === 'Product') return data;
+    } catch {
+      // Un bloc illisible (il y en a plusieurs) n'empêche pas de lire les autres.
+    }
+  }
+  return null;
+}
+
+/** Ses images, sans la jaquette ni les images « no image » ; sans protocole, comme l'ancienne galerie. */
+function structuredSampleImages(product: StructuredProduct | null): string[] {
+  if (!Array.isArray(product?.image)) return [];
+  return product.image
+    .filter((url): url is string => typeof url === 'string' && url.includes('_img_smp'))
+    .map(url => url.replace(/^https?:/, ''));
+}
+
+/**
+ * Œuvre réservée aux comptes DLsite : la page n'a pas de fiche, seul le
+ * JSON-LD nomme le créateur (dans `brand`, cercle compris).
+ */
+function parseRestrictedMaker(product: StructuredProduct | null, details: HtmlDetails): void {
+  const name = product?.brand?.name;
+  const makerId = /maker_id\/([A-Z]{2}\d+)/.exec(product?.brand?.url ?? '')?.[1];
+  if (!name || !makerId) return;
+  details[makerId.startsWith('RG') ? 'circle' : 'brand'] = unescapeText(name);
+  details.maker_id = makerId;
+}
+
 export function parseWorkHtml(html: string): HtmlDetails {
   const $ = cheerio.load(html);
   const details: HtmlDetails = {};
@@ -294,12 +337,17 @@ export function parseWorkHtml(html: string): HtmlDetails {
     $(`table#${tableId} tr`).each((_i, tr) => parseWorkOutlineRow($, tr, details));
   }
 
+  $('.c-productInfo__item').each((_i, item) => parseWorkOutlineRow($, item, details));
+
   const sampleImages: string[] = [];
   $('div.product-slider-data').find('div').each((_i, div) => {
     const src = $(div).attr('data-src');
     if (src && !src.includes('_img_main')) sampleImages.push(src);
   });
+  const product = structuredProduct($);
+  if (sampleImages.length === 0) sampleImages.push(...structuredSampleImages(product));
   if (sampleImages.length > 0) details.sample_images = sampleImages;
+  if ($('[data-component="work-restricted-message"]').length > 0) parseRestrictedMaker(product, details);
 
   const metaDescription = $('meta[name="description"]').attr('content');
   if (metaDescription) {
@@ -345,6 +393,11 @@ export async function fetchWork(gameId: string, { translations = true }: { trans
   const ajax = await fetchProductInfoJson(gameId, 'ja_JP');
   const html = ajax.site_id ? await fetchWorkHtml(ajax.site_id, gameId, 'ja_JP') : null;
   const details = html ? parseWorkHtml(html) : {};
+  // Toute œuvre a un créateur : une page sans aucun est une page qu'on ne sait
+  // plus lire. Mieux vaut échouer qu'enregistrer une fiche vidée.
+  if (html && !details.circle && !details.brand && !details.publisher && !details.label) {
+    throw new Error(tm('Page DLsite illisible pour {id} : le site a peut-être changé, vérifie que DLSGM est à jour.', { id: gameId }));
+  }
 
   let english: { ajax: AjaxProductInfo; details: HtmlDetails } | null = null;
   if (translations && ajax.site_id) {

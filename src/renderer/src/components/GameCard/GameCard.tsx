@@ -146,7 +146,7 @@ export default function GameCard({
       <div className="capsule-caption pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 pb-2.5 pt-10">
         <div className="line-clamp-2 text-[13px] font-bold leading-tight">{gameName}</div>
         <div className="mt-1 flex items-center gap-2 text-[11px] text-text-secondary">
-          <span className="truncate">{gameData.circle || category}</span>
+          <span className="truncate">{gameData.circle || gameData.brand || category}</span>
           {ageLabel && <span className="rounded-sm bg-white/15 px-1 font-bold text-white">{ageLabel}</span>}
           {playTimeText && (
             <span className="ml-auto flex flex-shrink-0 items-center gap-1">

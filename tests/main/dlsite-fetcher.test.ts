@@ -76,6 +76,45 @@ describe('parseWorkHtml', () => {
     expect(details.description).toBe("Un RPG d'aventure.");
   });
 
+  it('lit la page refaite (blocs dt/dd, images dans le JSON-LD)', () => {
+    const item = (key: string, value: string) =>
+      `<div class="c-productInfo__item"><dt class="c-productInfo__key">${key}</dt><dd class="c-productInfo__value">${value}</dd></div>`;
+    const product = {
+      '@type': 'Product',
+      image: ['main', 'smp1'].map(name => `https://img.dlsite.jp/work/VJ01002420_img_${name}.jpg`)
+    };
+    const html = `<html><head><script type="application/ld+json">{illisible</script>
+      <script type="application/ld+json">${JSON.stringify(product)}</script></head><body><dl>
+      ${item('ブランド名', '<div class="c-productInfo__maker"><a class="c-productInfo__makerName" href="/pro/circle/profile/=/maker_id/VG01000114.html">ILLGAMES</a></div>')}
+      ${item('声優', '<a href="#">声優A</a><a href="#">声優B</a>')}
+      ${item('ファイル形式', '<div><span class="label_surface-inverse label_M">アプリケーション</span></div>')}
+      ${item('ジャンル', '<a href="/pro/fsr/=/genre/509/from/work.genre/">3D作品</a>')}
+      ${item('ファイル容量', '<span>7.73GB</span>')}
+      </dl></body></html>`;
+    expect(parseWorkHtml(html)).toEqual({
+      brand: 'ILLGAMES',
+      maker_id: 'VG01000114',
+      voice_actor: ['声優A', '声優B'],
+      file_format: ['アプリケーション'],
+      genre: ['3D作品'],
+      genre_ids: ['509'],
+      file_size: '7.73GB',
+      sample_images: ['//img.dlsite.jp/work/VJ01002420_img_smp1.jpg']
+    });
+  });
+
+  it('page réservée aux comptes DLsite : le cercle vient du JSON-LD', () => {
+    const product = {
+      '@type': 'Product',
+      brand: { name: 'Drill', url: 'https://www.dlsite.com/aix/circle/profile/=/maker_id/RG71854.html' },
+      image: ['https://www.dlsite.com/images/web/home/no_img_main.gif']
+    };
+    const ld = `<script type="application/ld+json">${JSON.stringify(product)}</script>`;
+    expect(parseWorkHtml(`${ld}<div data-component="work-restricted-message"></div>`)).toEqual({ circle: 'Drill', maker_id: 'RG71854' });
+    // Sans ce message, une page sans fiche reste illisible (fetch refusé).
+    expect(parseWorkHtml(ld)).toEqual({});
+  });
+
   it('apparie les genres JP et EN par identifiant, pas par position', () => {
     const ja = { genre: ['3D作品', 'ラブラブ/あまあま', '断面図'], genre_ids: ['509', '004', '071'] };
     // Page anglaise dans un autre ordre, et sans l'un des genres.
