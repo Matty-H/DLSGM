@@ -58,6 +58,9 @@ describe('formats de durée', () => {
   it('formatPlayTime', () => {
     expect(formatPlayTime(0)).toBe('');
     expect(formatPlayTime(45)).toBe('45 sec');
+    // Session en cours de l'overlay : jamais de fraction de seconde à l'écran.
+    expect(formatPlayTime(12.473)).toBe('12 sec');
+    expect(formatPlayTime(0.4)).toBe('');
     expect(formatPlayTime(7200)).toBe('2 h');
   });
 });

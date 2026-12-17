@@ -68,8 +68,9 @@ import { GameOverlay, OVERLAY_HOTKEY } from './overlay';
 import { GameWindowTracker } from './game-window';
 import { ClickerHud, MACRO_HUD_OFFSET_X, TRIGGER_HUD_EXPANDED, TRIGGER_HUD_OFFSET_X } from './clicker-hud';
 import { KeyRemapper } from './key-remap';
+import { countsAsPlay } from './play-session';
 import { sanitizeKeyRemap, type KeyMapping } from '../shared/key-remap';
-import { DEFAULT_MACRO_RECORDER,MAX_MACROS_PER_GAME, MacroRecorder, acceleratorVks, sanitizeMacroSettings, sanitizeMacros } from './macro-recorder';
+import { DEFAULT_MACRO_RECORDER, MAX_MACROS_PER_GAME, MacroRecorder, acceleratorVks, sanitizeMacroSettings, sanitizeMacros } from './macro-recorder';
 import { TriggerZonesWindow } from './trigger-zones';
 import { checkForUpdates, getAppUpdateInfo } from './updater';
 import { setMainLanguage, systemLanguages, tm } from './i18n';
@@ -2426,7 +2427,7 @@ export function setupIpcHandlers(
 
     const { code: _code, exitCode: _exitCode, ...launchResult } = result;
     if (launchResult.success) {
-      await recordPlaySession(gameId, launchResult.duration || 0);
+      if (countsAsPlay(launchResult)) await recordPlaySession(gameId, launchResult.duration || 0);
       // Copie des sauvegardes à la fermeture du jeu. Pas pour un lancement
       // non suivi : le jeu tourne encore, ses sauvegardes n'ont pas bougé.
       // Un échec ne doit pas faire échouer le lancement (déjà terminé).

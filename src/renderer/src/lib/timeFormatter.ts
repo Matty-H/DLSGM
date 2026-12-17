@@ -7,7 +7,9 @@ import { t } from './i18n.js';
 /**
  * Formate le temps de jeu en une chaîne lisible.
  */
-export function formatPlayTime(totalPlayTimeSeconds: number): string {
+export function formatPlayTime(seconds: number): string {
+  // L'overlay ajoute la session en cours, mesurée à la milliseconde.
+  const totalPlayTimeSeconds = Math.floor(seconds);
   if (totalPlayTimeSeconds <= 0) {
     return '';
   }
