@@ -171,6 +171,10 @@ const electronAPI: ElectronAPI = {
   // Événements (du Main vers le Renderer)
   getOverlayState: () => ipcRenderer.invoke('get-overlay-state'),
   hideOverlay: () => ipcRenderer.invoke('hide-overlay'),
+  setGameKeyRemap: (gameId, mappings) => ipcRenderer.invoke('set-game-key-remap', gameId, mappings),
+  prepareKeyCapture: (gameId) => ipcRenderer.invoke('prepare-key-capture', gameId),
+  captureGameKey: () => ipcRenderer.invoke('capture-game-key'),
+  cancelKeyCapture: () => ipcRenderer.invoke('cancel-key-capture'),
   getAutoClickerStatus: () => ipcRenderer.invoke('auto-clicker-status'),
   captureCursorPosition: (delayMs) => ipcRenderer.invoke('capture-cursor-position', delayMs),
   onAutoClickerStatus: (callback) => {

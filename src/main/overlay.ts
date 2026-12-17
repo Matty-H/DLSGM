@@ -35,6 +35,8 @@ export interface GameOverlayOptions {
   gameBounds?: () => Rectangle | null;
   /** L'état affiché a changé (jeux, auto-clicker) : prévenir la page. */
   onGamesChanged?: () => void;
+  /** Overlay refermé : abandonner ce qui attendait une action dedans. */
+  onHidden?: () => void;
 }
 
 export class GameOverlay {
@@ -149,6 +151,7 @@ export class GameOverlay {
   hide(): void {
     if (globalShortcut.isRegistered(CLOSE_HOTKEY)) globalShortcut.unregister(CLOSE_HOTKEY);
     if (this.window && !this.window.isDestroyed() && this.window.isVisible()) this.window.hide();
+    this.options.onHidden?.();
   }
 
   /** Case « auto-clicker sur ce jeu » changée : l'overlay doit se mettre à jour. */

@@ -14,7 +14,7 @@ export const GRID_COLUMNS = 3;
 export const TILE_IDS = [
   'about', 'tags', 'details', 'collections', 'sessions',
   'executable', 'captures', 'work', 'engine', 'saves', 'debug',
-  'rpgsave', 'text', 'cheat', 'sandbox', 'patches'
+  'rpgsave', 'text', 'cheat', 'sandbox', 'patches', 'keys'
 ] as const;
 
 export type TileId = (typeof TILE_IDS)[number];
@@ -36,7 +36,7 @@ const WIDE: TileId[] = ['about', 'details'];
 const DEFAULT_COLUMNS: Record<TileId, number> = {
   about: 0, tags: 2, details: 0, collections: 2, sessions: 2,
   executable: 0, captures: 1, work: 2, engine: 0, saves: 1, debug: 2,
-  rpgsave: 0, text: 1, cheat: 2, sandbox: 0, patches: 1
+  rpgsave: 0, text: 1, cheat: 2, sandbox: 0, patches: 1, keys: 2
 };
 
 const defaultPlacement = (id: TileId): TilePlacement => ({ id, x: DEFAULT_COLUMNS[id], w: WIDE.includes(id) ? 2 : 1 });

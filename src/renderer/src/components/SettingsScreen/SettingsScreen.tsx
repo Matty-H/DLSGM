@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Power, Camera, Clapperboard, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
+import { Power, Camera, Clapperboard, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Keyboard, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
 import { resetAndRedownloadImages, updateAllMetadata, type BulkUpdateResult } from '../../lib/dataFetcher.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import GenreTranslationsEditor from '../GenreTranslationsEditor/GenreTranslationsEditor';
@@ -369,6 +369,7 @@ export default function SettingsScreen({
   const [autoClicker, setAutoClicker] = useState<ClickerSettings>(settings.autoClicker);
   const [pixelTrigger, setPixelTrigger] = useState<TriggerSettings>(settings.pixelTrigger);
   const [macroRecorder, setMacroRecorder] = useState<MacroRecorderSettings>(settings.macroRecorder);
+  const [keyRemapEnabled, setKeyRemapEnabled] = useState(settings.keyRemapEnabled);
   const [textractorPath, setTextractorPath] = useState(settings.textractorPath ?? '');
   const [textractorOutput, setTextractorOutput] = useState(settings.textractorOutput ?? 'both');
   const [rpgMakerExtractor, setRpgMakerExtractor] = useState(Boolean(settings.rpgMakerExtractor));
@@ -423,6 +424,7 @@ export default function SettingsScreen({
     setAutoClicker(settings.autoClicker);
     setPixelTrigger(settings.pixelTrigger);
     setMacroRecorder(settings.macroRecorder);
+    setKeyRemapEnabled(settings.keyRemapEnabled);
     setTextractorPath(settings.textractorPath ?? '');
     setTextractorOutput(settings.textractorOutput ?? 'both');
     setRpgMakerExtractor(Boolean(settings.rpgMakerExtractor));
@@ -534,6 +536,7 @@ export default function SettingsScreen({
     clickerDirty ||
     triggerDirty ||
     macroDirty ||
+    Boolean(keyRemapEnabled) !== Boolean(settings.keyRemapEnabled) ||
     textractorPath !== (settings.textractorPath ?? '') ||
     textractorOutput !== (settings.textractorOutput ?? 'both') ||
     rpgMakerExtractor !== Boolean(settings.rpgMakerExtractor) ||
@@ -573,6 +576,7 @@ export default function SettingsScreen({
       autoClicker,
       pixelTrigger,
       macroRecorder,
+      keyRemapEnabled,
       textractorPath,
       textractorOutput,
       rpgMakerExtractor,
@@ -1170,6 +1174,15 @@ export default function SettingsScreen({
 
             <ToolGroup Icon={Clapperboard} title={t('Enregistreur de macros')} summary={t('Enregistre clics et touches dans le jeu, puis les rejoue — {record} enregistre, {play} rejoue.', { record: macroRecorder.recordHotkey, play: macroRecorder.playHotkey })}>
               <MacroSettings value={macroRecorder} onChange={setMacroRecorder} takenHotkeys={[autoClicker.hotkey, pixelTrigger.hotkey, ocrTranslate.hotkey, screenshot.hotkey]} isDirty={macroDirty} />
+            </ToolGroup>
+
+            <ToolGroup Icon={Keyboard} title={t('Touches des jeux')} summary={t('Change les touches d’un jeu : une touche du clavier en envoie une autre.')}>
+              <SettingRow
+                label={t('Activer le remappage des touches')}
+                description={t("Les touches se choisissent sur la page de chaque jeu. Elles ne changent que pendant une partie lancée depuis DLSGM, quand le jeu est au premier plan. Un jeu lancé en administrateur ne les reçoit pas si DLSGM ne l'est pas.")}
+              >
+                <input type="checkbox" className="toggle" aria-label={t('Activer le remappage des touches')} checked={Boolean(keyRemapEnabled)} onChange={e => setKeyRemapEnabled(e.target.checked)} />
+              </SettingRow>
             </ToolGroup>
 
             <ToolGroup Icon={Languages} title={t("Traduction à l'écran")} summary={t('Lit le texte du jeu (OCR de Windows) et affiche sa traduction par-dessus — raccourci {hotkey}.', { hotkey: ocrTranslate.hotkey })}>

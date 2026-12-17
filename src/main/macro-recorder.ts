@@ -4,6 +4,8 @@ import path from 'path';
 import { DPI_AWARE_CS, FOREGROUND_GUARD_CS, dirsCommand } from './auto-clicker';
 import type { GameMacro, MacroRecorderSettings, MacroRecorderStatus, MacroStep } from '../shared/ipc-types';
 import { tm } from './i18n';
+import { REMAP_TABLE_CS } from './key-remap';
+import { remapArgument, type KeyMapping } from '../shared/key-remap';
 
 /**
  * Enregistreur de macros (Windows), dans la lignée de l'auto-clicker :
@@ -131,9 +133,14 @@ export function playCommand(run: number, macro: GameMacro): string {
   return ['play', run, macro.loop ? 1 : 0, macro.durationMs, macro.steps.flat().join(',') || '-'].join(' ');
 }
 
-/** `record <run> <codes ignorés,...> <injectés acceptés 0|1>` */
-export function recordCommand(run: number, ignoreVks: number[], acceptInjected = false): string {
-  return ['record', run, ignoreVks.join(',') || '-', acceptInjected ? 1 : 0].join(' ');
+/**
+ * `record <run> <codes ignorés,...> <injectés acceptés 0|1> [remappage]` :
+ * avec un profil de touches, la macro retient ce que le jeu reçoit.
+ */
+export function recordCommand(run: number, ignoreVks: number[], acceptInjected = false, remap: KeyMapping[] = []): string {
+  const command = ['record', run, ignoreVks.join(',') || '-', acceptInjected ? 1 : 0];
+  if (remap.length > 0) command.push(remapArgument(remap));
+  return command.join(' ');
 }
 
 export const MACRO_WORKER_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
@@ -145,6 +152,7 @@ using System.Text;
 using System.Threading;
 ${FOREGROUND_GUARD_CS}
 ${DPI_AWARE_CS}
+${REMAP_TABLE_CS}
 public static class DlsgmMacro {
   delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
@@ -159,6 +167,9 @@ public static class DlsgmMacro {
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr pid);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr layout);
   [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
   [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
 
@@ -206,8 +217,21 @@ public static class DlsgmMacro {
   static long lastMove;
   static Stopwatch clock = new Stopwatch();
 
-  public static void Record(int run, int[] ignore, bool injected) {
+  static System.Collections.Generic.Dictionary<int, int[]> remap = DlsgmRemapTable.Parse("-");
+
+  // Touche telle que le jeu la reçoit (« code balayage étendu ») : remappée si le jeu a un profil.
+  static string Received(int vk, int scan, int ext) {
+    int[] target;
+    if (remap.TryGetValue(DlsgmRemapTable.Key(scan, ext), out target)) {
+      scan = target[0]; ext = target[1]; vk = target[2];
+      if (vk == 0) vk = (int)MapVirtualKeyEx((uint)scan, 1, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero)));
+    }
+    return vk + " " + scan + " " + ext;
+  }
+
+  public static void Record(int run, int[] ignore, bool injected, string mapping) {
     StopAll();
+    remap = DlsgmRemapTable.Parse(mapping);
     recRun = run; ignored = ignore; acceptInjected = injected;
     Array.Clear(keyDown, 0, keyDown.Length);
     buttonsDown = 0; lastMove = -1000;
@@ -252,11 +276,11 @@ public static class DlsgmMacro {
           // Répétition automatique d'une touche tenue : un seul appui.
           if (!keyDown[vk] && inGame) {
             keyDown[vk] = true;
-            Emit("ev " + recRun + " " + clock.ElapsedMilliseconds + " 0 " + vk + " " + k.scan + " " + ext);
+            Emit("ev " + recRun + " " + clock.ElapsedMilliseconds + " 0 " + Received(vk, (int)k.scan, ext));
           }
         } else if (keyDown[vk]) {
           keyDown[vk] = false;
-          Emit("ev " + recRun + " " + clock.ElapsedMilliseconds + " 1 " + vk + " " + k.scan + " " + ext);
+          Emit("ev " + recRun + " " + clock.ElapsedMilliseconds + " 1 " + Received(vk, (int)k.scan, ext));
         }
       }
     }
@@ -401,7 +425,7 @@ while ($true) {
   if ($line -eq $null) { [DlsgmMacro]::StopAll(); break }
   $p = $line.Split(' ')
   if ($p[0] -eq 'record') {
-    [DlsgmMacro]::Record([int]$p[1], (Ints $p[2]), $p[3] -eq '1')
+    [DlsgmMacro]::Record([int]$p[1], (Ints $p[2]), $p[3] -eq '1', $p[4])
   } elseif ($p[0] -eq 'play') {
     [DlsgmMacro]::Play([int]$p[1], $p[2] -eq '1', [int]$p[3], (Ints $p[4]))
   } elseif ($p[0] -eq 'stop') {
@@ -565,7 +589,7 @@ export class MacroRecorder {
    * Démarre / arrête l'enregistrement. Synchrone quand le worker est prêt
    * (appelé depuis un raccourci global : voir AutoClicker.start).
    */
-  toggleRecord(ignoreVks: number[], acceptInjected = false): Promise<void> {
+  toggleRecord(ignoreVks: number[], acceptInjected = false, remap: KeyMapping[] = []): Promise<void> {
     if (this.status.recording) {
       this.send('stop');
       // L'état final arrive avec « recorded » (étapes) ; affiché arrêté tout de suite.
@@ -576,7 +600,7 @@ export class MacroRecorder {
       this.run++;
       this.recorded = [];
       this.discard = false;
-      this.send(recordCommand(this.run, ignoreVks, acceptInjected));
+      this.send(recordCommand(this.run, ignoreVks, acceptInjected, remap));
       this.update({ recording: true, playing: false, paused: false, stepCount: 0, playingMacroId: null, error: null });
     };
     if (this.isReady) {

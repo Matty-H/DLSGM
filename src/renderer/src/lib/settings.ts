@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS: Settings = {
   customThemes: [],
   workspaceFolder: '',
   macroRecorder: { enabled: false, recordHotkey: 'F8', playHotkey: 'F9' },
+  keyRemapEnabled: false,
   textractorPath: '',
   textractorOutput: 'both',
   rpgMakerExtractor: false,

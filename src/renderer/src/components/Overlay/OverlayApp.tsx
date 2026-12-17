@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Camera, Clapperboard, Clock, Cpu, Languages, MousePointerClick, ScanEye, X } from 'lucide-react';
+import { Camera, Clapperboard, Clock, Cpu, Keyboard, Languages, MousePointerClick, ScanEye, X } from 'lucide-react';
 import { formatClock } from '../../lib/autoClicker.js';
 import { formatLastPlayed, formatPlayTime } from '../../lib/timeFormatter.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import OverlayPixelTriggers from './OverlayPixelTriggers';
 import OverlayMacros from './OverlayMacros';
 import OverlayTextractor from './OverlayTextractor';
+import KeyRemapEditor from '../KeyRemapEditor/KeyRemapEditor';
+import { gameKeySource } from '../../lib/keyCapture.js';
 import CaptureGallery from '../CaptureGallery/CaptureGallery';
 import type { OverlayState } from '../../../../shared/ipc-types';
 import { t, uiLocale } from '../../lib/i18n.js';
@@ -253,6 +255,23 @@ export default function OverlayApp() {
               )}
 
               {state.textractor[game.id] && <OverlayTextractor gameId={game.id} view={state.textractor[game.id]} />}
+
+              {window.electronAPI.platform === 'win32' && (
+                <div className="flex flex-col gap-2.5 border-t border-divider pt-3 text-[13px]">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <Keyboard size={14} strokeWidth={2.25} />
+                    {t('Touches')}
+                  </div>
+                  <KeyRemapEditor
+                    value={state.gameRemaps[game.id] ?? []}
+                    source={() => gameKeySource(game.id)}
+                    onChange={mappings => {
+                      setError(null);
+                      window.electronAPI.setGameKeyRemap(game.id, mappings).then(refresh).catch(err => setError(ipcErrorMessage(err)));
+                    }}
+                  />
+                </div>
+              )}
 
               {state.macro.available && (
                 <div className="flex flex-col gap-2.5 border-t border-divider pt-3">

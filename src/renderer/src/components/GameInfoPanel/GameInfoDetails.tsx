@@ -458,6 +458,8 @@ export default function GameInfoDetails({
             onDebugModeChange={enabled => onUpdateGame(gameId, { debugMode: enabled })}
             cheatTableAuto={gameData.cheatTableAuto ?? ''}
             onCheatTableAutoChange={name => onUpdateGame(gameId, { cheatTableAuto: name })}
+            keyRemap={gameData.keyRemap ?? []}
+            onKeyRemapChange={keyRemap => onUpdateGame(gameId, { keyRemap })}
           />
       </TileGrid>
     </div>

@@ -67,7 +67,9 @@ import { AutoClicker, DEFAULT_AUTO_CLICKER, sanitizeClickerSettings } from './au
 import { GameOverlay, OVERLAY_HOTKEY } from './overlay';
 import { GameWindowTracker } from './game-window';
 import { ClickerHud, MACRO_HUD_OFFSET_X, TRIGGER_HUD_EXPANDED, TRIGGER_HUD_OFFSET_X } from './clicker-hud';
-import { DEFAULT_MACRO_RECORDER, MAX_MACROS_PER_GAME, MacroRecorder, acceleratorVks, sanitizeMacroSettings, sanitizeMacros } from './macro-recorder';
+import { KeyRemapper } from './key-remap';
+import { sanitizeKeyRemap, type KeyMapping } from '../shared/key-remap';
+import { DEFAULT_MACRO_RECORDER,MAX_MACROS_PER_GAME, MacroRecorder, acceleratorVks, sanitizeMacroSettings, sanitizeMacros } from './macro-recorder';
 import { TriggerZonesWindow } from './trigger-zones';
 import { checkForUpdates, getAppUpdateInfo } from './updater';
 import { setMainLanguage, systemLanguages, tm } from './i18n';
@@ -123,6 +125,7 @@ const settingsStore = new Store('settings.db', {
   autoTrashImportedArchives: false,
   workspaceFolder: '',
   macroRecorder: { enabled: false, recordHotkey: 'F8', playHotkey: 'F9' },
+  keyRemapEnabled: false,
   textractorPath: '',
   textractorOutput: 'both',
   rpgMakerExtractor: false,
@@ -762,6 +765,38 @@ async function togglePixelTriggerNow(): Promise<PixelTriggerStatus> {
   return pixelTrigger.getStatus();
 }
 
+// --- Remappage clavier (profil par jeu, `keyRemap` dans la fiche) ---
+let keyRemapper: KeyRemapper | null = null;
+let keyRemapEnabled = false;
+// Profils des jeux en cours, par ID.
+const runningGameRemaps = new Map<string, KeyMapping[]>();
+
+/** Jeu dont le profil s'applique : le plus récemment lancé parmi ceux qui en ont un. */
+function remapProfile(): { dir: string; mappings: KeyMapping[] } | null {
+  if (!keyRemapEnabled) return null;
+  const running = [...runningGameDirs].filter(([id]) => runningGameRemaps.get(id)?.length);
+  if (running.length === 0) return null;
+  const [id, dir] = running[running.length - 1];
+  return { dir, mappings: runningGameRemaps.get(id)! };
+}
+
+function refreshKeyRemap(): void {
+  keyRemapper?.apply(remapProfile());
+}
+
+/** Profil d'un jeu en cours changé (page du jeu ou overlay). */
+function gameRemapChanged(gameId: string, mappings: KeyMapping[]): void {
+  if (!runningGameRemaps.has(gameId)) return;
+  runningGameRemaps.set(gameId, mappings);
+  refreshKeyRemap();
+  overlay?.send('overlay-state-changed');
+}
+
+export async function applyKeyRemapSettings(): Promise<void> {
+  keyRemapEnabled = (await getSettings()).keyRemapEnabled === true;
+  refreshKeyRemap();
+}
+
 // --- Enregistreur de macros (même modèle que l'auto-clicker) ---
 let macroRecorder: MacroRecorder | null = null;
 let macroHud: ClickerHud | null = null;
@@ -872,7 +907,7 @@ async function toggleMacroRecordingNow(): Promise<MacroRecorderStatus> {
     if (!status.inGame) throw new Error(tm("L'enregistreur ne fonctionne que pendant un jeu lancé depuis DLSGM, où il a été ajouté (case de l'overlay Maj+Tab)."));
   }
   const ignore = [macroConfig.recordHotkey, macroConfig.playHotkey].flatMap(acceleratorVks);
-  await macroRecorder.toggleRecord(ignore);
+  await macroRecorder.toggleRecord(ignore, false, remapProfile()?.mappings);
   return macroRecorder.getStatus();
 }
 
@@ -1273,6 +1308,7 @@ export function shutdownInGameTools(): void {
   autoClicker?.dispose();
   pixelTrigger?.dispose();
   macroRecorder?.dispose();
+  keyRemapper?.dispose();
   overlay?.destroy();
   gameWindow?.dispose();
   clickerHud?.destroy();
@@ -1490,7 +1526,8 @@ export function setupIpcHandlers(
     loadPage: window => pages.loadPage(window, 'overlay'),
     gameBounds,
     isEnabled: async () => (await getSettings()).overlayEnabled !== false,
-    onGamesChanged: () => overlay?.send('overlay-state-changed')
+    onGamesChanged: () => overlay?.send('overlay-state-changed'),
+    onHidden: () => keyRemapper?.cancelCapture()
   });
   overlay = gameOverlay;
   const hud = new ClickerHud({ preloadPath: pages.preloadPath, loadPage: window => pages.loadPage(window, 'clicker-hud'), area: gameBounds });
@@ -1541,6 +1578,8 @@ export function setupIpcHandlers(
     area: gameBounds
   });
   applyMacroSettings().catch(error => console.error('Macros au démarrage :', error));
+  keyRemapper = new KeyRemapper(app.getPath('userData'));
+  applyKeyRemapSettings().catch(error => console.error('Remappage au démarrage :', error));
 
   handle('set-game-macro-enabled', async (event: IpcMainInvokeEvent, gameId: string, enabled: boolean) => {
     assertGameId(gameId);
@@ -1891,7 +1930,25 @@ export function setupIpcHandlers(
     return triggers;
   });
 
+  handle('set-game-key-remap', async (event: IpcMainInvokeEvent, gameId: string, raw: unknown) => {
+    assertGameId(gameId);
+    const mappings = sanitizeKeyRemap(raw);
+    await cacheStore.update(gameId, () => ({ keyRemap: mappings }));
+    gameRemapChanged(gameId, mappings);
+    getWindow()?.webContents.send('cache-entry-changed', gameId, { keyRemap: mappings });
+    return mappings;
+  });
+  // Overlay : il ne reçoit pas le clavier, la touche est captée dans le jeu.
+  handle('prepare-key-capture', (event: IpcMainInvokeEvent, gameId: string) => {
+    const dir = runningGameDirs.get(gameId);
+    if (!dir || !keyRemapper || process.platform !== 'win32') throw new Error(tm("Ce jeu n'est pas en cours."));
+    return keyRemapper.prepareCapture(dir);
+  });
+  handle('capture-game-key', () => keyRemapper?.capture());
+  handle('cancel-key-capture', () => keyRemapper?.cancelCapture());
+
   handle('get-overlay-state', async (): Promise<OverlayState> => ({
+    gameRemaps: Object.fromEntries(runningGameRemaps),
     games: gameOverlay.listGames(),
     clicker: clicker.getStatus(),
     clickerSettings: clickerConfig,
@@ -2051,6 +2108,7 @@ export function setupIpcHandlers(
     await applyAutoClickerSettings();
     await applyPixelTriggerSettings();
     await applyMacroSettings();
+    await applyKeyRemapSettings();
     await applyOcrSettings();
     await applyScreenshotSettings();
     await applySuperPanicSettings();
@@ -2083,6 +2141,11 @@ export function setupIpcHandlers(
       const triggers = sanitizePixelTriggers(patch.pixelTriggers);
       patch = { ...patch, pixelTriggers: triggers };
       gameTriggersChanged(gameId, triggers);
+    }
+    if (patch && 'keyRemap' in patch) {
+      const mappings = sanitizeKeyRemap(patch.keyRemap);
+      patch = { ...patch, keyRemap: mappings };
+      gameRemapChanged(gameId, mappings);
     }
     return cacheStore.update(gameId, patch);
   });
@@ -2316,6 +2379,8 @@ export function setupIpcHandlers(
       macroEnabled: entry.macroEnabled === true
     });
     runningGameDirs.set(gameId, gamePath);
+    runningGameRemaps.set(gameId, sanitizeKeyRemap(entry.keyRemap));
+    refreshKeyRemap();
     // Suivi de la fenêtre du jeu (un worker PowerShell) : overlay, témoins et zones s'y posent.
     gameWindow?.setGameDirs([...runningGameDirs.values()]);
     if (entry.autoClickerEnabled === true) clickerEnabledGames.add(gameId);
@@ -2348,6 +2413,8 @@ export function setupIpcHandlers(
       gameWindow?.setGameDirs([...runningGameDirs.values()]);
       runningGameTriggers.delete(gameId);
       runningGameMacros.delete(gameId);
+      runningGameRemaps.delete(gameId);
+      refreshKeyRemap();
       // Plus de jeu où rejouer : la lecture et l'enregistrement s'arrêtent.
       if (macroGame() === null) macroRecorder?.stop();
       refreshAutoClicker();

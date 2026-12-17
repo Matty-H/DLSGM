@@ -106,6 +106,8 @@ export interface AppSettings {
   workspaceFolder: string;
   /** Enregistreur de macros (Paramètres › Outils en jeu ; macros par jeu dans macros.db). */
   macroRecorder: MacroRecorderSettings;
+  /** Remappage des touches des jeux (Paramètres › Outils en jeu ; profils dans les fiches, `keyRemap`). */
+  keyRemapEnabled: boolean;
   /** Dossier d'installation de Textractor (sous-dossiers x86 / x64 avec TextractorCLI.exe). */
   textractorPath: string;
   /** Où va le texte du fil choisi : presse-papiers, fichier du dossier de travaux, ou les deux. */
@@ -644,6 +646,8 @@ export interface TriggerZonesView {
 }
 
 export interface OverlayState {
+  /** Profil de touches de chaque jeu en cours, par ID. */
+  gameRemaps: Record<string, import('./key-remap').KeyMapping[]>;
   games: OverlayGame[];
   clicker: AutoClickerStatus;
   clickerSettings: AutoClickerSettings;
@@ -1196,6 +1200,8 @@ export interface GameMetadata {
   pixelTriggerEnabled?: boolean;
   /** Enregistreur de macros ajouté à ce jeu (case de l'overlay, opt-in ; macros dans macros.db). Donnée personnelle, jamais partagée en LAN. */
   macroEnabled?: boolean;
+  /** Profil de touches du jeu (page du jeu, src/shared/key-remap.ts). Donnée personnelle, jamais partagée en LAN. */
+  keyRemap?: import('./key-remap').KeyMapping[];
   /** Lancer ce jeu en locale japonaise via Locale Emulator (page du jeu). Donnée personnelle, jamais partagée en LAN. */
   localeEmulator?: boolean;
   /** Lancer ce jeu avec Textractor (page du jeu). Donnée personnelle, jamais partagée en LAN. */
@@ -1544,6 +1550,13 @@ export interface ElectronAPI {
   // Overlay en jeu et auto-clicker (src/main/overlay.ts, src/main/auto-clicker.ts)
   getOverlayState(): Promise<OverlayState>;
   hideOverlay(): Promise<void>;
+  /** Overlay : profil de touches d'un jeu (enregistré dans sa fiche). */
+  setGameKeyRemap(gameId: string, mappings: import('./key-remap').KeyMapping[]): Promise<import('./key-remap').KeyMapping[]>;
+  /** Overlay : choix d'une touche appuyée dans le jeu (l'overlay ne reçoit pas le clavier). */
+  prepareKeyCapture(gameId: string): Promise<void>;
+  /** Code de la touche (`KeyboardEvent.code`) ; null : non remappable ; undefined : abandon. */
+  captureGameKey(): Promise<string | null | undefined>;
+  cancelKeyCapture(): Promise<void>;
   getAutoClickerStatus(): Promise<AutoClickerStatus>;
   /** Position du curseur (coordonnées Electron) après `delayMs`, pour fixer l'endroit des clics. */
   captureCursorPosition(delayMs: number): Promise<{ x: number; y: number }>;

@@ -3,6 +3,8 @@ import Select from '../Select/Select';
 import SaveBackups from '../SaveBackups/SaveBackups';
 import TextTools from './TextTools';
 import CheatTables from './CheatTables';
+import KeyRemapEditor from '../KeyRemapEditor/KeyRemapEditor';
+import type { KeyMapping } from '../../../../shared/key-remap';
 import RpgSaveEditor from './RpgSaveEditor';
 import GameLocation from './GameLocation';
 import {
@@ -46,6 +48,9 @@ export interface GameToolsSectionProps {
   /** Table Cheat Engine ouverte au lancement (entrée `cheatTableAuto`, vide : aucune). */
   cheatTableAuto: string;
   onCheatTableAutoChange: (name: string) => void;
+  /** Profil de touches du jeu (entrée de cache `keyRemap`). */
+  keyRemap: KeyMapping[];
+  onKeyRemapChange: (mappings: KeyMapping[]) => void;
 }
 
 const LABEL_CLASS = 'text-[12px] text-text-muted';
@@ -73,7 +78,9 @@ export default function GameToolsSection({
   debugMode,
   onDebugModeChange,
   cheatTableAuto,
-  onCheatTableAutoChange
+  onCheatTableAutoChange,
+  keyRemap,
+  onKeyRemapChange
 }: GameToolsSectionProps) {
   const [info, setInfo] = useState<GameToolsInfo | null>(null);
   // Erreur et tuile d'où elle vient : affichée là où l'action a été faite.
@@ -315,6 +322,13 @@ export default function GameToolsSection({
             )}
           </div>
           {errorIn('patches')}
+        </Tile>
+      )}
+
+      {isWindows && (
+        <Tile id="keys" className={TILE_CLASS}>
+          <h4 className="section-title m-0">{t('Touches')}</h4>
+          <KeyRemapEditor key={gameId} value={keyRemap} onChange={onKeyRemapChange} />
         </Tile>
       )}
     </>

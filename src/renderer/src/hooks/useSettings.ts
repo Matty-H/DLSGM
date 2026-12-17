@@ -33,6 +33,7 @@ export interface AppSettings {
   /** Autres dossiers de bibliothèque (le principal est destinationFolder). */
   extraLibraryFolders?: string[];
   macroRecorder: MacroRecorderSettings;
+  keyRemapEnabled: boolean;
   textractorPath: string;
   textractorOutput: 'clipboard' | 'file' | 'both';
   rpgMakerExtractor: boolean;

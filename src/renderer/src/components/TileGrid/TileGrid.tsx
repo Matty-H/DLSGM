@@ -36,7 +36,8 @@ export const TILE_NAMES: Record<TileId, string> = {
   text: msg('Texte du jeu'),
   cheat: msg('Cheat Engine'),
   sandbox: msg('Sandbox'),
-  patches: msg('Patchs')
+  patches: msg('Patchs'),
+  keys: msg('Touches')
 };
 
 interface GridContext {
