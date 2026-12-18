@@ -103,6 +103,12 @@
 }
 .anim-image-in { animation: anim-image-in 0.28s ease-out; }
 
+/* image agrandie (visionneuse du Carousel) : grossit légèrement en apparaissant, rejouée à chaque image */
+@keyframes anim-zoom-in {
+  from { opacity: 0; transform: scale(0.88); }
+}
+.anim-backdrop > .anim-zoom-in { animation: anim-zoom-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
 /* ── 11. star-pop : étoiles de la note qui se remplissent (RatingStars) ── */
 @keyframes anim-star-pop {
   from { transform: scale(0.4); }

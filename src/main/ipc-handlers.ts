@@ -57,7 +57,7 @@ import { OcrViewWindow } from './ocr-view';
 import { translateTexts } from './translator';
 import { DictionaryStore } from './dictionary-store';
 import { Wishlist } from './wishlist';
-import { BrowserBridge, extensionStatus, installExtension, isExtensionInstalled, readExtensionToken, uninstallExtension, type WorkState } from './browser-extension';
+import { BrowserBridge, extensionStatus, installExtension, isExtensionInstalled, installedExtensionVersion, readExtensionToken, syncExtension, uninstallExtension, type WorkState } from './browser-extension';
 import { CHECK_INTERVAL_MS, FollowedCircles } from './followed-circles';
 import { describeWorkspace, workspaceRoot } from './workspace';
 import { snapshotDatabase } from './db-backup';
@@ -3378,6 +3378,7 @@ export function setupIpcHandlers(
   const bridge = new BrowserBridge({
     token: () => readExtensionToken(extensionFolder),
     version: app.getVersion(),
+    extensionVersion: () => installedExtensionVersion(extensionFolder),
     states: async ids => {
       const states: Record<string, WorkState> = {};
       for (const id of ids) {
@@ -3387,7 +3388,15 @@ export function setupIpcHandlers(
     },
     addToWishlist: id => wishlist.add(id)
   });
-  if (isExtensionInstalled(extensionFolder)) bridge.start().catch(error => console.error('Serveur de l\'extension Chrome :', error));
+  if (isExtensionInstalled(extensionFolder)) {
+    // Extension déjà installée : fichiers remis à jour avec ceux de cette version de DLSGM (elle se recharge seule).
+    try {
+      syncExtension(path.join(app.getAppPath(), 'extension'), extensionFolder);
+    } catch (error) {
+      console.error("Mise à jour de l'extension Chrome :", error);
+    }
+    bridge.start().catch(error => console.error('Serveur de l\'extension Chrome :', error));
+  }
   handle('get-browser-extension', () => extensionStatus(extensionFolder, bridge));
   handle('install-browser-extension', async () => {
     installExtension(path.join(app.getAppPath(), 'extension'), extensionFolder);

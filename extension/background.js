@@ -26,7 +26,11 @@ async function connect() {
   for (const port of PORTS) {
     try {
       const pong = await call('/ping', null, port, token);
-      if (pong.app === 'DLSGM') return (cached = { port, token });
+      if (pong.app === 'DLSGM') {
+        // DLSGM a remis à jour les fichiers de l'extension : on se recharge pour les prendre en compte.
+        if (pong.extensionVersion && pong.extensionVersion !== chrome.runtime.getManifest().version) chrome.runtime.reload();
+        return (cached = { port, token });
+      }
     } catch {
       // port suivant
     }

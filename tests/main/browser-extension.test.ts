@@ -6,9 +6,11 @@ import { makeTempDir, removeTempDir } from '../helpers';
 import {
   createBridgeHandler,
   installExtension,
+  installedExtensionVersion,
   isExtensionInstalled,
   readExtensionToken,
   sameToken,
+  syncExtension,
   uninstallExtension
 } from '../../src/main/browser-extension';
 
@@ -20,6 +22,7 @@ describe('serveur local de l\'extension', () => {
   const deps = {
     token: () => TOKEN,
     version: '1.0.0',
+    extensionVersion: () => '1.1.0',
     states: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map(id => [id, id === 'RJ000001' ? 'library' as const : null]))),
     addToWishlist: vi.fn(async (id: string) => ({ added: [id], alreadyListed: [], inLibrary: [] })),
     onSeen: vi.fn()
@@ -50,7 +53,7 @@ describe('serveur local de l\'extension', () => {
     });
 
   it('répond au ping avec le bon jeton', async () => {
-    expect(await call('/ping')).toEqual({ status: 200, json: { app: 'DLSGM', version: '1.0.0' } });
+    expect(await call('/ping')).toEqual({ status: 200, json: { app: 'DLSGM', version: '1.0.0', extensionVersion: '1.1.0' } });
     expect(deps.onSeen).toHaveBeenCalled();
   });
 
@@ -100,7 +103,7 @@ describe("installation de l'extension", () => {
     root = makeTempDir();
     source = path.join(root, 'extension');
     fs.mkdirSync(source);
-    for (const file of ['manifest.json', 'background.js', 'content.js', 'content.css']) fs.writeFileSync(path.join(source, file), file);
+    for (const file of ['manifest.json', 'background.js', 'content.js', 'content.css', 'icon.png']) fs.writeFileSync(path.join(source, file), file);
   });
   afterEach(() => removeTempDir(root));
 
@@ -118,6 +121,18 @@ describe("installation de l'extension", () => {
     expect(fs.readFileSync(path.join(folder, 'autre.txt'), 'utf8')).toBe('à moi');
   });
 
+  it("met à jour les fichiers installés quand DLSGM en apporte de nouveaux, en gardant le jeton", () => {
+    const folder = path.join(root, 'ext');
+    expect(syncExtension(source, folder)).toBe(false); // pas installée : rien à faire
+    const token = installExtension(source, folder);
+    expect(syncExtension(source, folder)).toBe(false); // identique
+    fs.writeFileSync(path.join(source, 'manifest.json'), JSON.stringify({ version: '2.0.0' }));
+    expect(syncExtension(source, folder)).toBe(true);
+    expect(installedExtensionVersion(folder)).toBe('2.0.0');
+    expect(readExtensionToken(folder)).toBe(token);
+    expect(syncExtension(source, folder)).toBe(false);
+  });
+
   it('retire le dossier quand il ne reste rien', () => {
     const folder = path.join(root, 'ext');
     installExtension(source, folder);
@@ -130,7 +145,9 @@ describe("installation de l'extension", () => {
 describe('extension fournie', () => {
   it('contient les fichiers copiés à l\'installation et un manifest MV3', () => {
     const dir = path.join(__dirname, '..', '..', 'extension');
-    for (const file of ['manifest.json', 'background.js', 'content.js', 'content.css']) expect(fs.existsSync(path.join(dir, file))).toBe(true);
+    for (const file of ['manifest.json', 'background.js', 'content.js', 'content.css', 'icon.png']) expect(fs.existsSync(path.join(dir, file))).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).manifest_version).toBe(3);
+    // Le logo de l'extension est celui de l'application (build/icon.png, thème par défaut).
+    expect(fs.readFileSync(path.join(dir, 'icon.png')).equals(fs.readFileSync(path.join(dir, '..', 'build', 'icon.png')))).toBe(true);
   });
 });

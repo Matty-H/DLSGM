@@ -1,15 +1,29 @@
+/* Pastille discrète : « + » seul, qui s'élargit en « Ajouter à DLSGM » au survol.
+   Œuvre déjà dans la bibliothèque : coche verte seule, sans survol. */
 .dlsgm-button {
-  font: 600 12px/1.2 system-ui, sans-serif;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  min-width: 24px;
+  box-sizing: border-box;
+  font: 600 12px/1 system-ui, sans-serif;
   color: #fff;
   background: #7c3aed;
   border: 0;
   border-radius: 999px;
-  padding: 6px 12px;
+  padding: 0;
+  overflow: hidden;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
-.dlsgm-button:disabled { cursor: default; background: #4b5563; }
+.dlsgm-button .dlsgm-icon { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; flex: none; font-size: 15px; }
+.dlsgm-button .dlsgm-label { max-width: 0; opacity: 0; white-space: nowrap; transition: max-width 0.18s ease, opacity 0.18s ease, padding 0.18s ease; }
+.dlsgm-button[data-state='none']:hover .dlsgm-label,
+.dlsgm-button[data-state='none']:focus-visible .dlsgm-label { max-width: 220px; opacity: 1; padding-right: 10px; }
+.dlsgm-button:disabled { cursor: default; }
 .dlsgm-button[data-state='wishlist'] { background: #be185d; }
 .dlsgm-button[data-state='library'] { background: #15803d; }
-.dlsgm-floating { position: fixed; right: 18px; bottom: 18px; z-index: 2147483647; font-size: 13px; padding: 9px 16px; }
+.dlsgm-button[data-state='offline'] { background: #4b5563; opacity: 0.7; }
+.dlsgm-floating { position: fixed; right: 18px; bottom: 18px; z-index: 2147483647; height: 32px; min-width: 32px; }
+.dlsgm-floating .dlsgm-icon { width: 32px; height: 32px; font-size: 18px; }
 .dlsgm-inline { position: absolute; right: 6px; top: 6px; z-index: 5; }

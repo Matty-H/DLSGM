@@ -8,29 +8,45 @@
 
   const ask = message => new Promise(resolve => chrome.runtime.sendMessage(message, response => resolve(response ?? { offline: true })));
 
+  const ICONS = { none: '+', adding: '…', wishlist: '♥', library: '✓', offline: '!', failed: '×' };
+
+  function setContent(button, icon, label) {
+    const iconEl = document.createElement('span');
+    iconEl.className = 'dlsgm-icon';
+    iconEl.textContent = icon;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'dlsgm-label';
+    labelEl.textContent = label;
+    button.replaceChildren(iconEl, labelEl);
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+
   function paint(button, state) {
-    button.dataset.state = state ?? 'none';
-    button.disabled = state === 'wishlist' || state === 'library' || state === 'offline';
-    button.textContent = state === 'wishlist' ? TEXT.wish : state === 'library' ? TEXT.library : state === 'offline' ? TEXT.offline : TEXT.add;
+    const key = state ?? 'none';
+    button.dataset.state = key;
+    button.disabled = key === 'wishlist' || key === 'library' || key === 'offline';
+    const label = { wishlist: TEXT.wish, library: TEXT.library, offline: TEXT.offline, failed: TEXT.failed, adding: TEXT.adding }[key] ?? TEXT.add;
+    setContent(button, ICONS[key] ?? '+', label);
   }
 
   function makeButton(id, className) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `dlsgm-button ${className}`;
-    button.textContent = TEXT.add;
+    paint(button, 'none');
     button.addEventListener('click', async event => {
       event.preventDefault();
       event.stopPropagation();
-      button.textContent = TEXT.adding;
+      paint(button, 'adding');
       button.disabled = true;
       const result = await ask({ type: 'add', id });
       if (result.offline) paint(button, 'offline');
       else if (result.added?.length || result.alreadyListed?.length) paint(button, 'wishlist');
       else if (result.inLibrary?.length) paint(button, 'library');
       else {
-        paint(button, 'none');
-        button.textContent = TEXT.failed;
+        paint(button, 'failed');
+        button.disabled = false;
       }
     });
     return button;

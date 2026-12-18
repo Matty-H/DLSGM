@@ -26,7 +26,7 @@ import { isGameId } from '../shared/game-source';
 export const BRIDGE_PORTS = Array.from({ length: 10 }, (_, i) => 47823 + i);
 const MAX_IDS = 200;
 const MAX_BODY = 64 * 1024;
-const EXTENSION_FILES = ['manifest.json', 'background.js', 'content.js', 'content.css'];
+const EXTENSION_FILES = ['manifest.json', 'background.js', 'content.js', 'content.css', 'icon.png'];
 
 export type WorkState = 'library' | 'wishlist' | null;
 
@@ -34,6 +34,8 @@ export interface BridgeDeps {
   /** Jeton attendu dans `X-DLSGM-Token`. */
   token: () => string | null;
   version: string;
+  /** Version de l'extension installée sur disque (manifest.json). */
+  extensionVersion?: () => string | null;
   states: (ids: string[]) => Promise<Record<string, WorkState>>;
   addToWishlist: (id: string) => Promise<WishlistAddResult>;
   /** Appelé à chaque requête authentifiée (dernière vue de l'extension). */
@@ -90,7 +92,10 @@ export function createBridgeHandler(deps: BridgeDeps, getPort: () => number): ht
       if (!token || typeof given !== 'string' || !sameToken(given, token)) return send(response, 401, { error: 'token' });
       deps.onSeen?.();
 
-      if (request.method === 'GET' && request.url === '/ping') return send(response, 200, { app: 'DLSGM', version: deps.version });
+      // `extensionVersion` : celle des fichiers sur disque ; l'extension se recharge si la sienne diffère.
+      if (request.method === 'GET' && request.url === '/ping') {
+        return send(response, 200, { app: 'DLSGM', version: deps.version, extensionVersion: deps.extensionVersion?.() ?? null });
+      }
       if (request.method !== 'POST') return send(response, 404, { error: 'not found' });
 
       const body = await readJson(request) as { ids?: unknown; id?: unknown };
@@ -185,6 +190,37 @@ export function installExtension(source: string, folder: string): string {
   fs.writeFileSync(`${target}.tmp`, JSON.stringify({ token }));
   fs.renameSync(`${target}.tmp`, target);
   return token;
+}
+
+/** Version déclarée par le manifest de l'extension copiée dans `folder`. */
+export function installedExtensionVersion(folder: string): string | null {
+  try {
+    const { version } = JSON.parse(fs.readFileSync(path.join(folder, 'manifest.json'), 'utf8')) as { version?: unknown };
+    return typeof version === 'string' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mise à jour de l'extension installée : recopie les fichiers de DLSGM s'ils
+ * ont changé (jeton conservé). Renvoie true si quelque chose a été remplacé.
+ * Chrome ne surveille pas le dossier : l'extension se recharge d'elle-même en
+ * voyant, au `/ping`, une `extensionVersion` différente de la sienne — il faut
+ * donc changer la `version` du manifest à chaque modification des fichiers.
+ */
+export function syncExtension(source: string, folder: string): boolean {
+  if (!isExtensionInstalled(folder)) return false;
+  let changed = false;
+  for (const file of EXTENSION_FILES) {
+    const from = path.join(source, file);
+    const to = path.join(folder, file);
+    const current = fs.existsSync(to) ? fs.readFileSync(to) : null;
+    if (current && current.equals(fs.readFileSync(from))) continue;
+    fs.copyFileSync(from, to);
+    changed = true;
+  }
+  return changed;
 }
 
 /** Retire l'extension (ses fichiers connus et le dossier s'il est vide) ; jamais un autre fichier. */
