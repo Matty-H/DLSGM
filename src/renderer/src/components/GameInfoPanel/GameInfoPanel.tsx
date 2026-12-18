@@ -4,7 +4,7 @@ import FetchFailedView from '../FetchFailedView/FetchFailedView';
 import ManualEditForm from '../ManualEditForm/ManualEditForm';
 import GameInfoDetails from './GameInfoDetails';
 import type { OsPlatform } from '../../../../shared/platforms';
-import { fetchGameMetadata, refetchGameMetadata } from '../../lib/dataFetcher.js';
+import { retryFetchGameMetadata, refetchGameMetadata } from '../../lib/dataFetcher.js';
 import type { GenreNames } from '../../lib/genreNames.js';
 import type { CreatorFilter } from '../../lib/filterManager.js';
 import type { GameCollection } from '../../lib/collections.js';
@@ -143,7 +143,7 @@ export default function GameInfoPanel({
               error={gameData.error}
               onRetry={() => {
                 onRemoveGame(gameId)
-                  .then(() => fetchGameMetadata(gameId))
+                  .then(() => retryFetchGameMetadata(gameId))
                   .then(onAfterRetryFetch);
                 onClose();
               }}

@@ -138,6 +138,18 @@ export async function retryFailedThroughVpn(
 }
 
 /**
+ * « Réessayer » sur une fiche en échec : récupération directe, puis, si elle
+ * échoue encore, reprise par le VPN (mode « échec »), comme « Actualiser ».
+ * Sans elle, une œuvre réservée au Japon restait en échec jusqu'au prochain scan.
+ */
+export async function retryFetchGameMetadata(gameId: string, onSaved?: () => void | Promise<void>): Promise<boolean> {
+  const ok = await fetchGameMetadata(gameId, onSaved);
+  // La fiche vient d'être recréée : pas encore notée « échec même par le VPN ».
+  await retryFailedThroughVpn([gameId]).catch(error => console.error('Reprise par le VPN impossible :', error));
+  return ok;
+}
+
+/**
  * Met à jour une fiche existante depuis DLsite (fusion des champs DLsite,
  * images et données personnelles intactes). Lève une erreur si le fetch
  * échoue ; rien n'est alors modifié.

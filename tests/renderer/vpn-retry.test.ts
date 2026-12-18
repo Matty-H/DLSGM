@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { retryFailedThroughVpn } from '../../src/renderer/src/lib/dataFetcher';
+import { retryFailedThroughVpn, retryFetchGameMetadata } from '../../src/renderer/src/lib/dataFetcher';
 
 let cache: Record<string, Record<string, unknown>>;
 let available: boolean;
@@ -13,8 +13,13 @@ function install() {
       return true;
     }),
     prepareVpnRetry: vi.fn(async () => available),
-    fetchGameMetadata: vi.fn(async (id: string) => {
+    replaceCacheEntry: vi.fn(async (id: string, entry: Record<string, unknown>) => {
+      cache[id] = entry;
+      return true;
+    }),
+    fetchGameMetadata: vi.fn(async (id: string, options?: { viaVpn?: boolean }) => {
       if (id === 'RJ2') throw new Error('retirée');
+      if (id === 'RJ5' && !options?.viaVpn) throw new Error('Aucune donnée product-info pour RJ5');
       return { work_name: 'Trouvée' };
     }),
     downloadGameImages: vi.fn(async () => true)
@@ -60,5 +65,21 @@ describe('reprise groupée par le VPN', () => {
     await retryFailedThroughVpn(all);
     expect(api.fetchGameMetadata).not.toHaveBeenCalled();
     expect(cache.RJ1.failedThroughVpn).toBeUndefined();
+  });
+});
+
+describe('« Réessayer » sur une fiche en échec', () => {
+  it('échoue en direct puis passe par le VPN (œuvre réservée au Japon)', async () => {
+    delete cache.RJ5;
+    await retryFetchGameMetadata('RJ5');
+    expect(api.fetchGameMetadata.mock.calls.map(c => c[1])).toEqual([undefined, { viaVpn: true }]);
+    expect(cache.RJ5).toMatchObject({ work_name: 'Trouvée', fetchFailed: false });
+  });
+
+  it('réussi en direct : le VPN n’est pas sollicité', async () => {
+    delete cache.RJ6;
+    await retryFetchGameMetadata('RJ6');
+    expect(api.prepareVpnRetry).not.toHaveBeenCalled();
+    expect(cache.RJ6).toMatchObject({ work_name: 'Trouvée' });
   });
 });
