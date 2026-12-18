@@ -7,7 +7,8 @@ import { listTree, makeTempDir, makeZip, removeTempDir } from '../helpers';
 // chemin .zip (extracteur interne) est testé ici.
 vi.mock('electron', () => ({ utilityProcess: { fork: () => { throw new Error('non disponible en test'); } } }));
 
-import { ArchivePasswordError, archiveVolumes, decodeZipName, firstVolume, gameIdFromName, importArchive, nestedArchive, selectArchives } from '../../src/main/archive-import';
+import { ArchivePasswordError, archiveVolumes, decodeZipName, firstVolume, gameIdFromName, importArchive, nameWarningFor, nestedArchive, selectArchives } from '../../src/main/archive-import';
+import { decodeZipNameDetailed, isSuspiciousZipName } from '../../src/main/zip-extract';
 import { run7z } from '../../src/main/archive-7z';
 import { readInstallInfo, searchNameFromArchive } from '../../src/main/release-names';
 import SevenZip from '7z-wasm';
@@ -38,6 +39,29 @@ describe('gameIdFromName', () => {
     ['XRJ01234567.zip', null]
   ])('%s → %s', (name, expected) => {
     expect(gameIdFromName(name)).toBe(expected);
+  });
+});
+
+describe('noms de zip douteux', () => {
+  it('Shift-JIS valide : pas de doute ; latin1 ou katakana demi-chasse : douteux', () => {
+    const sjis = decodeZipNameDetailed(Buffer.from([0x83, 0x66, 0x81, 0x5b, 0x83, 0x5e]), false);
+    expect(sjis).toEqual({ name: 'データ', encoding: 'shift-jis' });
+    expect(isSuspiciousZipName(sjis.name, sjis.encoding)).toBe(false);
+    // 0xFF n'est ni de l'UTF-8 ni du Shift-JIS valide.
+    const latin = decodeZipNameDetailed(Buffer.from([0x61, 0xff, 0x62]), false);
+    expect(latin.encoding).toBe('latin1');
+    expect(isSuspiciousZipName(latin.name, latin.encoding)).toBe(true);
+    // Octets A1-DF : katakana demi-chasse en Shift-JIS, typique d'une autre page de code lue à tort.
+    const half = decodeZipNameDetailed(Buffer.from([0xb1, 0xb2, 0xb3]), false);
+    expect(half.encoding).toBe('shift-jis');
+    expect(isSuspiciousZipName(half.name, half.encoding)).toBe(true);
+  });
+
+  it("n'avertit que si un nom est douteux, avec le total", () => {
+    expect(nameWarningFor([null, { total: 10, shiftJis: 10, suspicious: 0 }])).toBeUndefined();
+    const warning = nameWarningFor([{ total: 10, shiftJis: 3, suspicious: 2, example: 'a?b' }]);
+    expect(warning).toContain('2 noms de fichiers sur 10');
+    expect(warning).toContain('a?b');
   });
 });
 

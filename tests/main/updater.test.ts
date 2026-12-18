@@ -79,8 +79,20 @@ describe('checkForUpdates — version portable', () => {
     expect(await checkForUpdates({ manual: false, getWindow }))
       .toEqual({ status: 'available', version: '1.2.0' });
     expect(au.checkForUpdates).not.toHaveBeenCalled();
-    expect(lastButtons()).toEqual(['Ouvrir la page de téléchargement', 'Fermer']);
+    expect(lastButtons()).toEqual(['Ouvrir la page de téléchargement', 'Fermer', 'Ignorer cette version']);
     expect(electron.shell.openExternal).toHaveBeenCalledWith(RELEASES_PAGE);
+  });
+
+  it('« Ignorer cette version » la mémorise et un démarrage suivant reste silencieux', async () => {
+    electron.net.fetch.mockResolvedValue(new Response(JSON.stringify({ tag_name: 'v1.2.0' })));
+    answer(2);
+    const onSkip = vi.fn();
+    await checkForUpdates({ manual: false, getWindow, onSkip });
+    expect(onSkip).toHaveBeenCalledWith('1.2.0');
+    electron.dialog.showMessageBox.mockClear();
+    electron.net.fetch.mockResolvedValue(new Response(JSON.stringify({ tag_name: 'v1.2.0' })));
+    await checkForUpdates({ manual: false, getWindow, skippedVersion: '1.2.0' });
+    expect(electron.dialog.showMessageBox).not.toHaveBeenCalled();
   });
 
   it('reste silencieux au démarrage quand tout est à jour', async () => {
@@ -105,7 +117,7 @@ describe('checkForUpdates — macOS (app non signée : pas de mise à jour autom
     expect(await checkForUpdates({ manual: false, getWindow }))
       .toEqual({ status: 'available', version: '1.2.0' });
     expect(au.checkForUpdates).not.toHaveBeenCalled();
-    expect(lastButtons()).toEqual(['Ouvrir la page de téléchargement', 'Fermer']);
+    expect(lastButtons()).toEqual(['Ouvrir la page de téléchargement', 'Fermer', 'Ignorer cette version']);
     expect(electron.shell.openExternal).toHaveBeenCalledWith(RELEASES_PAGE);
   });
 });
@@ -126,10 +138,35 @@ describe('checkForUpdates — version installée (Windows)', () => {
     await checkForUpdates({ manual: false, getWindow });
     expect(au.downloadUpdate).toHaveBeenCalledOnce();
     expect(electron.dialog.showMessageBox).toHaveBeenCalledOnce();
-    expect(lastButtons()).toEqual(['Mettre à jour maintenant', 'Au redémarrage']);
+    expect(lastButtons()).toEqual(['Mettre à jour maintenant', 'Au redémarrage', 'Ne pas installer']);
     // Au redémarrage : installée en silence à la fermeture (autoInstallOnAppQuit), pas tout de suite.
     expect(au.quitAndInstall).not.toHaveBeenCalled();
     expect(JSON.parse(fs.readFileSync(pendingFile(), 'utf8'))).toEqual({ version: '1.2.0' });
+  });
+
+  it("« Ne pas installer » coupe l'installation à la fermeture et mémorise le refus", async () => {
+    au.downloadUpdate.mockResolvedValue([]);
+    answer(2);
+    const onSkip = vi.fn();
+    await checkForUpdates({ manual: false, getWindow, onSkip });
+    expect(au.quitAndInstall).not.toHaveBeenCalled();
+    expect(updater.autoUpdater.autoInstallOnAppQuit).toBe(false);
+    expect(fs.existsSync(pendingFile())).toBe(false);
+    expect(onSkip).toHaveBeenCalledWith('1.2.0');
+  });
+
+  it('ne retélécharge pas au démarrage une version refusée, mais la repropose en manuel', async () => {
+    au.downloadUpdate.mockResolvedValue([]);
+    expect(await checkForUpdates({ manual: false, getWindow, skippedVersion: '1.2.0' })).toEqual({ status: 'available', version: '1.2.0' });
+    expect(au.downloadUpdate).not.toHaveBeenCalled();
+    answer(1);
+    await checkForUpdates({ manual: true, getWindow, skippedVersion: '1.2.0' });
+    expect(au.downloadUpdate).toHaveBeenCalledOnce();
+    // Une version plus récente que celle refusée est proposée au démarrage.
+    au.checkForUpdates.mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '1.3.0' } });
+    answer(1);
+    await checkForUpdates({ manual: false, getWindow, skippedVersion: '1.2.0' });
+    expect(au.downloadUpdate).toHaveBeenCalledTimes(2);
   });
 
   it('« Mettre à jour maintenant » installe en silence puis relance', async () => {

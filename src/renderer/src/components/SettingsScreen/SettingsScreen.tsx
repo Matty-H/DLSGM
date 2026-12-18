@@ -25,7 +25,7 @@ import AutoClickerSettings from '../AutoClickerSettings/AutoClickerSettings';
 import PixelTriggerSettings from '../PixelTriggerSettings/PixelTriggerSettings';
 import MacroSettings from '../MacroSettings/MacroSettings';
 import OcrSettings from '../OcrSettings/OcrSettings';
-import type { AppUpdateInfo, OcrTranslateSettings, ScreenshotSettings } from '../../../../shared/ipc-types';
+import type { AppUpdateInfo, BrowserExtensionStatus, OcrTranslateSettings, ScreenshotSettings } from '../../../../shared/ipc-types';
 import { HOTKEY_OPTIONS } from '../../lib/autoClicker.js';
 import type { MacroRecorderSettings } from '../../lib/macros.js';
 import type { PixelTriggerSettings as TriggerSettings } from '../../lib/pixelTrigger.js';
@@ -33,7 +33,7 @@ import type { AutoClickerSettings as ClickerSettings } from '../../lib/autoClick
 import Select from '../Select/Select';
 import ThemePicker from '../ThemePicker/ThemePicker';
 import { DEFAULT_THEME } from '../../../../shared/themes';
-import { msg, t, tr, uiLanguages } from '../../lib/i18n.js';
+import { msg, t, tr, uiLanguages, uiLocale } from '../../lib/i18n.js';
 
 
 export interface SettingsScreenProps {
@@ -71,6 +71,8 @@ function UpdateCheck() {
     window.electronAPI.getAppUpdateInfo().then(setInfo).catch(() => setInfo(null));
   }, []);
 
+  const refresh = () => window.electronAPI.getAppUpdateInfo().then(setInfo).catch(() => setInfo(null));
+
   const check = async () => {
     setChecking(true);
     setError(null);
@@ -81,7 +83,13 @@ function UpdateCheck() {
       setError(ipcErrorMessage(err));
     } finally {
       setChecking(false);
+      void refresh();
     }
+  };
+
+  const forget = async () => {
+    await window.electronAPI.forgetSkippedUpdate();
+    await refresh();
   };
 
   const mode = !info ? '' : info.portable
@@ -95,11 +103,77 @@ function UpdateCheck() {
   return (
     <SettingRow
       label={info ? `DLSGM ${info.version}` : 'DLSGM'}
-      description={<>{mode}{error && <span className="mt-1 block text-danger">{error}</span>}</>}
+      description={
+        <>
+          {mode}
+          {info?.skippedVersion && (
+            <span className="mt-1 block">
+              {t("Version {version} refusée : elle n'est plus proposée au démarrage.", { version: info.skippedVersion })}{' '}
+              <button type="button" className="underline" onClick={forget}>{t('La proposer à nouveau')}</button>
+            </span>
+          )}
+          {error && <span className="mt-1 block text-danger">{error}</span>}
+        </>
+      }
     >
       <button type="button" onClick={check} disabled={checking} className="btn">
         {checking ? t('Vérification…') : t('Rechercher une mise à jour')}
       </button>
+    </SettingRow>
+  );
+}
+
+/** Extension Chrome « DLsite → liste de souhaits » : copiée par DLSGM, chargée à la main dans Chrome (pas de Web Store). */
+function BrowserExtension() {
+  const [status, setStatus] = useState<BrowserExtensionStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    window.electronAPI.getBrowserExtension().then(setStatus).catch(() => setStatus(null));
+  }, []);
+
+  const run = async (action: () => Promise<BrowserExtensionStatus>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await action());
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const seen = status?.lastSeen ? new Date(status.lastSeen).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit' }) : null;
+
+  return (
+    <SettingRow
+      label={t('Extension Chrome pour DLsite')}
+      description={
+        <>
+          {t("Ajoute un bouton « Ajouter à DLSGM » sur les pages et les listes de DLsite (liste de souhaits), et indique les œuvres que tu as déjà. DLSGM ouvre un petit serveur local (127.0.0.1, protégé par un jeton) tant que l'extension est installée.")}
+          {status?.installed && (
+            <span className="mt-2 block text-text-secondary">
+              {t("Copiée dans {folder}. Dans Chrome : chrome://extensions › activer le mode développeur › « Charger l'extension non empaquetée » › choisir ce dossier.", { folder: status.folder })}
+              {' '}
+              {seen ? t('Extension vue à {time}.', { time: seen }) : t("Extension pas encore vue depuis l'ouverture de DLSGM.")}
+            </span>
+          )}
+          {error && <span className="mt-1 block text-danger">{error}</span>}
+        </>
+      }
+    >
+      <div className="flex flex-wrap justify-end gap-2">
+        {status?.installed && (
+          <button type="button" className="btn" disabled={busy} onClick={() => window.electronAPI.revealBrowserExtension()}>
+            {t('Ouvrir le dossier')}
+          </button>
+        )}
+        <button type="button" className="btn" disabled={busy || !status} onClick={() => run(status?.installed ? window.electronAPI.uninstallBrowserExtension : window.electronAPI.installBrowserExtension)}>
+          {status?.installed ? t('Désinstaller') : t('Installer')}
+        </button>
+      </div>
     </SettingRow>
   );
 }
@@ -856,6 +930,7 @@ export default function SettingsScreen({
               </button>
             </SettingRow>
             <IpChecker />
+            <BrowserExtension />
           </>
         )}
 

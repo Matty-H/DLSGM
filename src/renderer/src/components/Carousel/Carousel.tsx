@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, EyeOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, EyeOff, X } from 'lucide-react';
 import { PLACEHOLDER_IMAGE } from '../../lib/constants.js';
 import { t } from '../../lib/i18n.js';
 
@@ -26,6 +27,23 @@ export default function Carousel({ workImageSrc, sampleSrcs, activeIndex, onPrev
   // d'images : on le ramène ici dans l'intervalle (défilement circulaire).
   const current = ((activeIndex % totalImages) + totalImages) % totalImages;
   const activeSrc = srcs[current];
+  // Image agrandie (clic sur l'image) : plein écran, ← → pour parcourir, Échap ou clic pour fermer.
+  const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      // En capture : la page du jeu (Échap, flèches du carrousel) ne doit pas réagir en dessous.
+      if (e.key === 'Escape') setZoomed(false);
+      else if (e.key === 'ArrowLeft') onPrev();
+      else if (e.key === 'ArrowRight') onNext();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [zoomed, onPrev, onNext]);
 
   return (
     <div className="group relative h-full w-full overflow-hidden bg-bg-deep">
@@ -40,9 +58,34 @@ export default function Carousel({ workImageSrc, sampleSrcs, activeIndex, onPrev
             if (i === 0) e.currentTarget.src = PLACEHOLDER_IMAGE;
             else e.currentTarget.style.display = 'none';
           }}
-          className={`anim-image-in relative h-full w-full object-contain ${current === i ? 'block' : 'hidden'} ${blurred ? 'scale-105 blur-3xl' : ''}`}
+          onClick={() => !blurred && setZoomed(true)}
+          className={`anim-image-in relative h-full w-full object-contain ${current === i ? 'block' : 'hidden'} ${blurred ? 'scale-105 blur-3xl' : 'cursor-zoom-in'}`}
         />
       ))}
+
+      {zoomed && !blurred && (
+        <div
+          className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+          role="dialog"
+          aria-label={t('Image agrandie')}
+          onClick={() => setZoomed(false)}
+        >
+          <img src={activeSrc} alt="" className="max-h-full max-w-full cursor-zoom-out object-contain shadow-2xl" />
+          {totalImages > 1 && (
+            <>
+              <button type="button" onClick={e => { e.stopPropagation(); onPrev(); }} aria-label={t('Image précédente')} className="btn btn-icon absolute left-4 top-1/2 -translate-y-1/2 rounded-full bg-black/50">
+                <ChevronLeft size={20} strokeWidth={2.5} />
+              </button>
+              <button type="button" onClick={e => { e.stopPropagation(); onNext(); }} aria-label={t('Image suivante')} className="btn btn-icon absolute right-4 top-1/2 -translate-y-1/2 rounded-full bg-black/50">
+                <ChevronRight size={20} strokeWidth={2.5} />
+              </button>
+            </>
+          )}
+          <button type="button" onClick={() => setZoomed(false)} aria-label={t('Fermer')} className="btn btn-icon absolute right-4 top-4 rounded-full bg-black/50">
+            <X size={18} strokeWidth={2.5} />
+          </button>
+        </div>
+      )}
 
       {blurred && (
         <button

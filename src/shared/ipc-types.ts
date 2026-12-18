@@ -126,6 +126,8 @@ export interface AppSettings {
   superPanic: SuperPanicSettings;
   /** Chercher une nouvelle version au démarrage (Paramètres › Mises à jour). */
   checkUpdatesOnStartup: boolean;
+  /** Version de DLSGM refusée : la vérification au démarrage ne la propose plus (géré par main, jamais par le formulaire). */
+  skippedUpdateVersion?: string | null;
   /**
    * Langue de l'interface : `system` (celle du système si l'interface y est
    * traduite, sinon anglais) ou le code d'un fichier de `locales/` (`fr`, `en`, `ja`…).
@@ -158,6 +160,8 @@ export interface AppUpdateInfo {
   selfUpdate: boolean;
   /** Build packagée (et non `selfUpdate`, ex. macOS) vs. build de dev : seulement un pop-up dans les deux cas, mais le message diffère. */
   packaged: boolean;
+  /** Version refusée (« Ne pas installer » / « Ignorer cette version ») : plus proposée au démarrage. */
+  skippedVersion: string | null;
 }
 
 /** Avancement du téléchargement d'une mise à jour (barre au-dessus de la barre des touches). */
@@ -809,6 +813,17 @@ export interface WishlistAddResult {
   noIdFound?: boolean;
 }
 
+/** Extension Chrome reliant DLsite à DLSGM (src/main/browser-extension.ts). */
+export interface BrowserExtensionStatus {
+  /** Fichiers de l'extension copiés dans `folder` (à charger à la main dans Chrome). */
+  installed: boolean;
+  /** Serveur local ouvert (tant que l'extension est installée). */
+  running: boolean;
+  folder: string;
+  /** Dernière requête de l'extension (ms depuis 1970), null si aucune depuis l'ouverture. */
+  lastSeen: number | null;
+}
+
 /** Résultat de l'import d'une archive choisie par l'utilisateur. */
 export interface ArchiveImportResult {
   file: string;
@@ -821,6 +836,8 @@ export interface ArchiveImportResult {
   /** Version et DLC lus dans les noms (archive, archive interne, dossiers). */
   version?: string | null;
   dlc?: boolean;
+  /** Import réussi, mais des noms de fichiers du zip sont peut-être mal décodés (page de code incertaine). */
+  nameWarning?: string;
   /**
    * Échec faute de mot de passe (aucun des mots de passe connus ou trouvés
    * n'a marché) : identifiant à passer à `retryArchiveImport` avec un mot de
@@ -1421,6 +1438,11 @@ export interface ElectronAPI {
   /** Ajoute les IDs trouvés dans un texte libre (IDs, liens DLsite...) et récupère leurs fiches. */
   addToWishlist(text: string): Promise<WishlistAddResult>;
   removeFromWishlist(gameId: string): Promise<boolean>;
+  /** Extension Chrome : état, installation (copie + serveur local), retrait, ouverture du dossier. */
+  getBrowserExtension(): Promise<BrowserExtensionStatus>;
+  installBrowserExtension(): Promise<BrowserExtensionStatus>;
+  uninstallBrowserExtension(): Promise<BrowserExtensionStatus>;
+  revealBrowserExtension(): Promise<void>;
   /** Nouvelle tentative de récupération de la fiche. */
   refreshWishlistItem(gameId: string): Promise<void>;
   /** Cercles suivis et leurs annonces / nouveautés (voir src/main/followed-circles.ts). */
@@ -1677,6 +1699,8 @@ export interface ElectronAPI {
   // Mises à jour (src/main/updater.ts) : les pop-ups sont affichés par main.
   getAppUpdateInfo(): Promise<AppUpdateInfo>;
   checkForUpdates(): Promise<UpdateCheckResult>;
+  /** Oublie la version refusée : elle sera de nouveau proposée au démarrage. */
+  forgetSkippedUpdate(): Promise<void>;
   /** Téléchargement d'une mise à jour en cours (null : terminé ou abandonné). */
   onUpdateDownloadProgress(callback: (progress: UpdateDownloadProgress | null) => void): () => void;
 

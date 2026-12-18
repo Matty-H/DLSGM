@@ -34,6 +34,7 @@
       "dist/main/**/*",
       "src/renderer/dist/**/*",
       "locales/*.json",
+      "extension/*",
       "package.json"
     ],
     "appId": "com.dlsgm.app",

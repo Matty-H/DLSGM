@@ -1,0 +1,15 @@
+.dlsgm-button {
+  font: 600 12px/1.2 system-ui, sans-serif;
+  color: #fff;
+  background: #7c3aed;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.dlsgm-button:disabled { cursor: default; background: #4b5563; }
+.dlsgm-button[data-state='wishlist'] { background: #be185d; }
+.dlsgm-button[data-state='library'] { background: #15803d; }
+.dlsgm-floating { position: fixed; right: 18px; bottom: 18px; z-index: 2147483647; font-size: 13px; padding: 9px 16px; }
+.dlsgm-inline { position: absolute; right: 6px; top: 6px; z-index: 5; }

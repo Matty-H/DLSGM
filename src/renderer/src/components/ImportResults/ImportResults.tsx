@@ -16,7 +16,8 @@ export interface ImportResultsProps {
  * n'est affiché quand tout a réussi.
  */
 export default function ImportResults({ results, onDismiss, onAskPassword }: ImportResultsProps) {
-  const failures = results.filter(result => !result.gameId);
+  // Échecs, et imports réussis dont des noms de fichiers sont peut-être mal décodés.
+  const failures = results.filter(result => !result.gameId || result.nameWarning);
   if (failures.length === 0) return null;
 
   return (
@@ -24,9 +25,14 @@ export default function ImportResults({ results, onDismiss, onAskPassword }: Imp
       <ul className="m-0 flex min-w-0 flex-1 list-none flex-col gap-1.5 p-0 text-[13px]">
         {failures.map(result => (
           <li key={result.file} className="flex items-start gap-2">
-            <TriangleAlert size={16} strokeWidth={2.25} className="mt-px flex-shrink-0 text-danger" aria-label={t('Échec')} />
+            <TriangleAlert
+              size={16}
+              strokeWidth={2.25}
+              className={`mt-px flex-shrink-0 ${result.gameId ? 'text-accent' : 'text-danger'}`}
+              aria-label={result.gameId ? t('Attention') : t('Échec')}
+            />
             <div className="min-w-0">
-              <span className="font-semibold">{result.file}</span> : <span className="text-text-secondary">{result.error}</span>
+              <span className="font-semibold">{result.file}</span> : <span className="text-text-secondary">{result.error ?? result.nameWarning}</span>
               {result.retryId && (
                 <button type="button" onClick={() => onAskPassword(result.retryId!)} className="btn mt-1.5 py-1 text-[12px]">
                   <KeyRound size={14} strokeWidth={2.25} />

@@ -24,6 +24,7 @@ import { useGamePlatforms } from './hooks/useGamePlatforms';
 import { useGameContent } from './hooks/useGameContent';
 import { contentOptions, gameContents, hasAllContent } from './lib/contentFilter.js';
 import { currentPlatform, isPlayableHere } from './lib/platforms.js';
+import { goBack, pushLocation, type NavLocation } from './lib/navHistory.js';
 import FolderRenameAssistant from './components/FolderRenameAssistant/FolderRenameAssistant';
 import { useFolderRename } from './hooks/useFolderRename';
 import { useLooseSorting } from './hooks/useLooseSorting';
@@ -154,6 +155,14 @@ export default function App() {
   useEffect(() => {
     if (activeTab !== 'library') setReturnTab(null);
   }, [activeTab]);
+
+  // Historique de navigation : « page précédente » (bouton, Alt + ←, bouton précédent de la souris).
+  const navHistory = useRef<NavLocation[]>([]);
+  const [canGoBack, setCanGoBack] = useState(false);
+  useEffect(() => {
+    navHistory.current = pushLocation(navHistory.current, { tab: activeTab, gameId: activeTab === 'library' ? selectedGameId : null });
+    setCanGoBack(navHistory.current.length > 1);
+  }, [activeTab, selectedGameId]);
 
   useEffect(() => {
     if (activeTab !== 'settings') setSettingsTarget(null);
@@ -380,6 +389,43 @@ export default function App() {
     return result.created.id;
   };
 
+  const handleGoBack = () => {
+    const back = goBack(navHistory.current, place => place.gameId === null || library.gameFolders.includes(place.gameId));
+    if (!back) return;
+    // L'historique se termine par la destination : l'effet ci-dessus n'y ajoute rien.
+    navHistory.current = back.history;
+    setCanGoBack(back.history.length > 1);
+    const { tab, gameId } = back.target;
+    setReturnTab(null);
+    if (gameId) setFocusedGameId(gameId);
+    else if (tab === 'library') setLibraryReturns(count => count + 1);
+    setSelectedGameId(gameId);
+    setActiveTab(tab as AppTab);
+  };
+  const goBackRef = useRef(handleGoBack);
+  goBackRef.current = handleGoBack;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBackRef.current();
+      }
+    };
+    // Bouton « précédent » de la souris.
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        goBackRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mouseup', onMouseUp);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
   useKeyboardNavigation({
     displayedGameIds,
     selectedGameId,
@@ -481,6 +527,8 @@ export default function App() {
         isFullscreen={fullscreen.isFullscreen}
         onToggleFullscreen={fullscreen.toggle}
         isReceiving={lanShare.receiver?.running ?? false}
+        canGoBack={canGoBack}
+        onBack={handleGoBack}
       />
 
       {activeTab === 'library' && (

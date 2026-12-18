@@ -34,9 +34,10 @@ export function isPortable(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env.PORTABLE_EXECUTABLE_FILE);
 }
 
-export function getAppUpdateInfo(): AppUpdateInfo {
+export function getAppUpdateInfo(skippedVersion: string | null = null): AppUpdateInfo {
   const portable = isPortable();
   return {
+    skippedVersion,
     version: app.getVersion(),
     portable,
     // Windows uniquement : voir la note en tête de fichier pour macOS.
@@ -205,8 +206,10 @@ export async function finishPendingInstall(deps: PendingInstallDeps = {}): Promi
  * Télécharge la mise à jour (barre de progression dans l'interface), puis
  * demande : maintenant, ou au redémarrage (à la fermeture de DLSGM).
  */
-async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, version: string): Promise<void> {
+async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, version: string, onSkip: (version: string) => void): Promise<void> {
   const onProgress = (progress: { percent: number }) => reportProgress(getWindow, { version, percent: progress.percent });
+  // Un refus précédent (« Ne pas installer ») a coupé l'installation à la fermeture.
+  autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('download-progress', onProgress);
   reportProgress(getWindow, { version, percent: 0 });
   try {
@@ -222,11 +225,18 @@ async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, ve
     title: tm('Mise à jour prête'),
     message: tm('La version {version} est téléchargée.', { version }),
     detail: tm("Maintenant : DLSGM se ferme, installe la mise à jour et redémarre. Au redémarrage : elle s'installe quand vous fermez DLSGM."),
-    buttons: [tm('Mettre à jour maintenant'), tm('Au redémarrage')],
+    buttons: [tm('Mettre à jour maintenant'), tm('Au redémarrage'), tm('Ne pas installer')],
     defaultId: 0,
     cancelId: 1,
     noLink: true
   });
+  if (choice === 2) {
+    // Refus : rien ne s'installe à la fermeture, et cette version n'est plus proposée au démarrage.
+    autoUpdater.autoInstallOnAppQuit = false;
+    clearPendingInstall();
+    onSkip(version);
+    return;
+  }
   // Installation silencieuse (/S) puis relance : sans ces arguments,
   // electron-updater ouvre l'assistant de l'installeur NSIS, comme une
   // première installation. « Au redémarrage » installe aussi en silence, à
@@ -239,9 +249,18 @@ export interface CheckOptions {
   /** Vérification demandée depuis les Paramètres : on signale aussi « à jour » et les erreurs. */
   manual: boolean;
   getWindow: () => BrowserWindow | null;
+  /** Version refusée par l'utilisateur : une vérification automatique ne la propose plus. */
+  skippedVersion?: string | null;
+  /** Mémorise le refus d'une version (Paramètres › Mises à jour permet de l'oublier). */
+  onSkip?: (version: string) => void;
 }
 
-export async function checkForUpdates({ manual, getWindow }: CheckOptions): Promise<UpdateCheckResult> {
+/** Une vérification automatique ne repropose pas une version déjà refusée ; une vérification manuelle, si. */
+export function isSkippedVersion(latest: string, skipped: string | null | undefined, manual: boolean): boolean {
+  return !manual && !!skipped && compareVersions(latest, skipped) === 0;
+}
+
+export async function checkForUpdates({ manual, getWindow, skippedVersion, onSkip = () => undefined }: CheckOptions): Promise<UpdateCheckResult> {
   if (checking) return { status: 'busy' };
   checking = true;
   const current = app.getVersion();
@@ -270,22 +289,25 @@ export async function checkForUpdates({ manual, getWindow }: CheckOptions): Prom
       return { status: 'up-to-date', version: current };
     }
 
+    if (isSkippedVersion(latest, skippedVersion, manual)) return { status: 'available', version: latest };
+
     if (!selfUpdate) {
       const open = await showBox(getWindow, {
         type: 'info',
         title: tm('Mise à jour disponible'),
         message: tm('La version {version} de DLSGM est disponible.', { version: latest }),
         detail: tm('Version utilisée : {version}. Mise à jour automatique indisponible : téléchargez la nouvelle version sur GitHub.', { version: current }),
-        buttons: [tm('Ouvrir la page de téléchargement'), tm('Fermer')],
+        buttons: [tm('Ouvrir la page de téléchargement'), tm('Fermer'), tm('Ignorer cette version')],
         defaultId: 0,
         cancelId: 1,
         noLink: true
       });
       if (open === 0) await shell.openExternal(RELEASES_PAGE);
+      if (open === 2) onSkip(latest);
       return { status: 'available', version: latest };
     }
 
-    await downloadAndOfferInstall(getWindow, latest).catch(async (error: unknown) => {
+    await downloadAndOfferInstall(getWindow, latest, onSkip).catch(async (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       log.error('Téléchargement de la mise à jour impossible :', message);
       // Au démarrage, un échec réseau reste dans le journal : rien n'a été demandé.

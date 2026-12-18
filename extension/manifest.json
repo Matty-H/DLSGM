@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "DLSGM",
+  "version": "1.0.0",
+  "description": "Relie DLsite à DLSGM : ajouter une œuvre à la liste de souhaits depuis sa page, voir celles que tu as déjà.",
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.dlsite.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

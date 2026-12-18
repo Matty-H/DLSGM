@@ -6,7 +6,7 @@ import { gameIdFromName, gameIdsIn, isAddressOnlyText, isSiteFileName, mergeRele
 import { folderExeNames } from './exe-names';
 import { tm } from './i18n';
 import { isGameId } from '../shared/game-source';
-import { EncryptedZipError, extractZip } from './zip-extract';
+import { EncryptedZipError, extractZip, type ZipNameReport } from './zip-extract';
 
 export { gameIdFromName } from './release-names';
 export { decodeZipName } from './zip-extract';
@@ -175,12 +175,11 @@ type OnProgress = ((fraction: number) => void) | undefined;
  * l'échec ressemble à un mauvais mot de passe. `onProgress` : part de
  * l'archive extraite (0 à 1) ; repart de 0 à chaque nouvel essai.
  */
-async function extractArchive(archive: string, destination: string, passwords: string[], extract7z: Extract7z, onProgress: OnProgress, inner = false): Promise<void> {
+async function extractArchive(archive: string, destination: string, passwords: string[], extract7z: Extract7z, onProgress: OnProgress, inner = false): Promise<ZipNameReport | null> {
   onProgress?.(0);
   if (archive.toLowerCase().endsWith('.zip')) {
     try {
-      await extractZip(archive, destination, { onProgress });
-      return;
+      return await extractZip(archive, destination, { onProgress });
     } catch (error) {
       if (!(error instanceof EncryptedZipError)) throw error;
     }
@@ -190,7 +189,8 @@ async function extractArchive(archive: string, destination: string, passwords: s
     await emptyDir(destination);
     onProgress?.(0);
     const result = await extract7z({ archive, destination, password, totalBytes }, onProgress);
-    if (result.code < 2) return;
+    // 7z, RAR : noms en Unicode dans l'archive, aucune page de code à deviner.
+    if (result.code < 2) return null;
     if (!isPasswordFailure(result)) {
       const text = result.errors.join(' ');
       throw new Error(tm('Extraction impossible (7-Zip, code {code})', { code: String(result.code) }) + (text ? ` : ${text}` : ''));
@@ -303,6 +303,20 @@ export interface ImportedGame {
   gameId: string;
   version: string | null;
   dlc: boolean;
+  /** Noms de fichiers d'un zip peut-être mal décodés (page de code incertaine) : à signaler à l'utilisateur. */
+  nameWarning?: string;
+}
+
+/** Avertissement si le décodage des noms d'un zip est douteux (voir `isSuspiciousZipName`), sinon undefined. */
+export function nameWarningFor(reports: (ZipNameReport | null)[]): string | undefined {
+  const suspicious = reports.reduce((sum, report) => sum + (report?.suspicious ?? 0), 0);
+  if (suspicious === 0) return undefined;
+  const total = reports.reduce((sum, report) => sum + (report?.total ?? 0), 0);
+  const example = reports.find(report => report?.example)?.example ?? '';
+  return tm(
+    "{n} noms de fichiers sur {total} peut-être mal décodés (ex. « {example} ») : l'archive n'est pas en UTF-8 ni en Shift-JIS valide. Si le jeu plante ou manque de fichiers, extrais l'archive à la main avec la bonne page de code.",
+    { n: suspicious, total, example }
+  );
 }
 
 export interface ImportOptions {
@@ -356,7 +370,7 @@ export async function importArchive(archivePath: string, destinationFolder: stri
     const candidates = () => [...(options.password ? [options.password] : []), ...guesses, ...(options.passwords ?? [])];
     let current = path.join(staging, '0');
     await fs.promises.mkdir(current);
-    await extractArchive(archive, current, candidates(), extract7z, options.onProgress);
+    const nameReports = [await extractArchive(archive, current, candidates(), extract7z, options.onProgress)];
 
     let root: string;
     for (let level = 1; ; level++) {
@@ -370,7 +384,7 @@ export async function importArchive(archivePath: string, destinationFolder: stri
       guesses = [...unwrapped.passwords, ...passwordsFromArchiveName(path.basename(inner)), ...guesses];
       const next = path.join(staging, String(level));
       await fs.promises.mkdir(next);
-      await extractArchive(inner, next, candidates(), extract7z, options.onProgress, true);
+      nameReports.push(await extractArchive(inner, next, candidates(), extract7z, options.onProgress, true));
       await fs.promises.rm(current, { recursive: true, force: true });
       current = next;
     }
@@ -394,7 +408,8 @@ export async function importArchive(archivePath: string, destinationFolder: stri
       // Le jeu est importé : l'origine n'est qu'un plus.
       console.error(`Origine de ${gameId} non enregistrée :`, error);
     }
-    return { gameId, ...release };
+    const nameWarning = nameWarningFor(nameReports);
+    return { gameId, ...release, ...(nameWarning && { nameWarning }) };
   } finally {
     await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
     // Dossier temporaire racine retiré s'il est vide (pas de reste visible dans la bibliothèque).

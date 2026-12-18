@@ -20,21 +20,51 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const shiftJis = new TextDecoder('shift_jis', { fatal: true });
 
+export type ZipNameEncoding = 'ascii' | 'utf8' | 'shift-jis' | 'latin1';
+
 /**
- * Nom d'une entrée de zip : UTF-8 si l'archive le déclare (bit 11), ou si
- * les octets sont de l'UTF-8 valide ; sinon Shift-JIS (outils japonais) ;
- * sinon latin1 plutôt qu'un échec.
+ * Nom d'une entrée de zip et encodage retenu : UTF-8 si l'archive le déclare
+ * (bit 11), ou si les octets sont de l'UTF-8 valide ; sinon Shift-JIS (outils
+ * japonais, page de code 932) ; sinon latin1 plutôt qu'un échec.
  */
-export function decodeZipName(raw: Buffer, utf8Flag: boolean): string {
-  if (utf8Flag || raw.every(b => b < 0x80)) return raw.toString('utf8');
-  for (const decoder of [utf8, shiftJis]) {
-    try {
-      return decoder.decode(raw);
-    } catch {
-      // encodage suivant
-    }
+export function decodeZipNameDetailed(raw: Buffer, utf8Flag: boolean): { name: string; encoding: ZipNameEncoding } {
+  if (raw.every(b => b < 0x80)) return { name: raw.toString('utf8'), encoding: 'ascii' };
+  if (utf8Flag) return { name: raw.toString('utf8'), encoding: 'utf8' };
+  try {
+    return { name: utf8.decode(raw), encoding: 'utf8' };
+  } catch {
+    // encodage suivant
   }
-  return raw.toString('latin1');
+  try {
+    return { name: shiftJis.decode(raw), encoding: 'shift-jis' };
+  } catch {
+    return { name: raw.toString('latin1'), encoding: 'latin1' };
+  }
+}
+
+export function decodeZipName(raw: Buffer, utf8Flag: boolean): string {
+  return decodeZipNameDetailed(raw, utf8Flag).name;
+}
+
+/**
+ * Nom dont le décodage est douteux : latin1 (ni UTF-8 ni Shift-JIS valides),
+ * ou Shift-JIS qui donne des katakana demi-chasse / un caractère de
+ * remplacement — signe d'un zip d'une autre page de code (occidentale,
+ * chinoise) lu à tort comme japonais. Un jeu qui cherche ses fichiers par leur
+ * nom ne les retrouverait pas.
+ */
+export function isSuspiciousZipName(name: string, encoding: ZipNameEncoding): boolean {
+  if (encoding === 'latin1') return true;
+  return encoding === 'shift-jis' && /[\uFF61-\uFF9F\uFFFD]/.test(name);
+}
+
+/** Bilan des noms d'un zip extrait : de quoi avertir quand le décodage est incertain. */
+export interface ZipNameReport {
+  total: number;
+  shiftJis: number;
+  suspicious: number;
+  /** Premier nom douteux, pour le message. */
+  example?: string;
 }
 
 /** Chemin d'une entrée d'archive → segments sûrs (rien hors de la destination), ou null. */
@@ -69,7 +99,8 @@ export async function extractZip(
   archive: string,
   destination: string,
   { overwrite = false, onProgress }: { overwrite?: boolean; onProgress?: (fraction: number) => void } = {}
-): Promise<void> {
+): Promise<ZipNameReport> {
+  const names: ZipNameReport = { total: 0, shiftJis: 0, suspicious: 0 };
   const zip = await openZip(archive);
   const totalBytes = onProgress ? fs.statSync(archive).size : 0;
   let doneBytes = 0;
@@ -86,7 +117,13 @@ export async function extractZip(
     zip.on('entry', (entry: yauzl.Entry) => {
       (async () => {
         const rawName = entry.fileName as unknown as Buffer;
-        const name = decodeZipName(rawName, (entry.generalPurposeBitFlag & 0x800) !== 0);
+        const { name, encoding } = decodeZipNameDetailed(rawName, (entry.generalPurposeBitFlag & 0x800) !== 0);
+        names.total++;
+        if (encoding === 'shift-jis') names.shiftJis++;
+        if (isSuspiciousZipName(name, encoding)) {
+          names.suspicious++;
+          names.example ??= name;
+        }
         if ((entry.generalPurposeBitFlag & 0x1) !== 0) throw new EncryptedZipError();
         const segments = safeEntrySegments(name);
         if (!segments) throw new Error(tm("Chemin refusé dans l'archive : {path}", { path: name }));
@@ -121,4 +158,5 @@ export async function extractZip(
     });
     zip.readEntry();
   });
+  return names;
 }

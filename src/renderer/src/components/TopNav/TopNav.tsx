@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LayoutGrid, BarChart3, Maximize, Minimize, Settings, ArrowLeftRight, House, Heart } from 'lucide-react';
+import { LayoutGrid, BarChart3, Maximize, Minimize, Settings, ArrowLeftRight, ArrowLeft, House, Heart } from 'lucide-react';
 import { msg, t, tr, uiLocale } from '../../lib/i18n.js';
 import Logo from '../Logo/Logo';
 
@@ -12,6 +12,9 @@ export interface TopNavProps {
   onToggleFullscreen: () => void;
   /** Réception réseau local ouverte : pastille sur l'onglet Partage. */
   isReceiving?: boolean;
+  /** Une page précédente existe : bouton « retour » (Alt + ←, bouton précédent de la souris). */
+  canGoBack?: boolean;
+  onBack?: () => void;
 }
 
 export const TABS: { id: AppTab; label: string; Icon: typeof LayoutGrid }[] = [
@@ -49,7 +52,7 @@ function Clock() {
 // de décaler le logo sur le côté.
 const MACOS_TRAFFIC_LIGHTS_TOP_PADDING = 30;
 
-export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleFullscreen, isReceiving }: TopNavProps) {
+export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleFullscreen, isReceiving, canGoBack, onBack }: TopNavProps) {
   // En plein écran natif macOS, les feux tricolores disparaissent avec la
   // barre de titre : plus besoin de leur laisser de la place.
   const isMac = window.electronAPI.platform === 'darwin' && !isFullscreen;
@@ -65,6 +68,18 @@ export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleF
         <Logo variant="square" height={28} className="md:hidden" />
         <Logo variant="horizontal" height={24} className="hidden md:block" />
       </div>
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          disabled={!canGoBack}
+          className="btn btn-ghost btn-icon flex-shrink-0 rounded-full disabled:opacity-30"
+          title={t('Page précédente (Alt + ←)')}
+          aria-label={t('Page précédente')}
+        >
+          <ArrowLeft size={17} strokeWidth={2.25} />
+        </button>
+      )}
       <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         {TABS.map(({ id, label, Icon }) => {
           const active = activeTab === id;

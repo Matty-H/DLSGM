@@ -57,6 +57,7 @@ import { OcrViewWindow } from './ocr-view';
 import { translateTexts } from './translator';
 import { DictionaryStore } from './dictionary-store';
 import { Wishlist } from './wishlist';
+import { BrowserBridge, extensionStatus, installExtension, isExtensionInstalled, readExtensionToken, uninstallExtension, type WorkState } from './browser-extension';
 import { CHECK_INTERVAL_MS, FollowedCircles } from './followed-circles';
 import { describeWorkspace, workspaceRoot } from './workspace';
 import { snapshotDatabase } from './db-backup';
@@ -212,8 +213,14 @@ export { isInside };
 
 /** Vérification des mises à jour au démarrage, si l'option est active (Paramètres › Mises à jour). */
 export async function runStartupUpdateCheck(getWindow: () => BrowserWindow | null): Promise<void> {
-  if ((await getSettings()).checkUpdatesOnStartup === false) return;
-  await checkForUpdates({ manual: false, getWindow });
+  const settings = await getSettings();
+  if (settings.checkUpdatesOnStartup === false) return;
+  await checkForUpdates({
+    manual: false,
+    getWindow,
+    skippedVersion: settings.skippedUpdateVersion,
+    onSkip: version => void settingsStore.set('skippedUpdateVersion', version)
+  });
 }
 
 /** Paramètres persistés (lus par main.ts au démarrage, ex: plein écran). */
@@ -2032,11 +2039,16 @@ export function setupIpcHandlers(
   handle('cancel-lan-send', () => share.cancelSend());
 
   // --- Mises à jour ---
-  handle('get-app-update-info', () => getAppUpdateInfo());
+  handle('get-app-update-info', async () => getAppUpdateInfo((await getSettings()).skippedUpdateVersion ?? null));
+  handle('forget-skipped-update', () => settingsStore.set('skippedUpdateVersion', null));
   // Bouton « Quitter DLSGM » des paramètres : quitte vraiment, même avec la
   // réduction dans la zone de notification (tray.ts laisse passer app.quit).
   on('quit-app', () => app.quit());
-  handle('check-for-updates', () => checkForUpdates({ manual: true, getWindow }));
+  handle('check-for-updates', async () => checkForUpdates({
+    manual: true,
+    getWindow,
+    onSkip: version => void settingsStore.set('skippedUpdateVersion', version)
+  }));
 
   // --- Gestion des Paramètres ---
   handle('get-settings', () => {
@@ -2083,6 +2095,8 @@ export function setupIpcHandlers(
     // Tuiles de la page du jeu : de même, par `save-game-page-layout`.
     newSettings = { ...newSettings, gamePageLayout: sanitizeGamePageLayout(previous.gamePageLayout) };
     // Programmes lancés par DLSGM : un nouveau chemin seulement s'il vient d'une boîte de dialogue.
+    // Version de mise à jour refusée : gérée par main (`forget-skipped-update`), pas par le formulaire.
+    newSettings = { ...newSettings, skippedUpdateVersion: previous.skippedUpdateVersion ?? null };
     newSettings = guardExecutablePaths(newSettings, previous, pickedPaths);
     newSettings = { ...newSettings, extraLibraryFolders: sanitizeExtraFolders(newSettings.destinationFolder, newSettings.extraLibraryFolders) };
     await settingsStore.setAll({ ...newSettings, ...proxy } as unknown as Record<string, unknown>);
@@ -2581,7 +2595,7 @@ export function setupIpcHandlers(
     try {
       // Saisi, puis devinés d'après les noms et les fichiers texte, puis ceux du gestionnaire.
       const roots = await getLibraryRoots();
-      const { gameId, version, dlc } = await importArchive(file, destinationFolder, {
+      const { gameId, version, dlc, nameWarning } = await importArchive(file, destinationFolder, {
         password,
         passwords: await archivePasswords(),
         isInLibrary: id => locateGame(roots, id) !== null,
@@ -2590,11 +2604,12 @@ export function setupIpcHandlers(
       });
       // Le jeu est en place : le renderer rescanne tout de suite, sans attendre les archives suivantes.
       getWindow()?.webContents.send('archive-import-progress', { ...progress, percent: 100, importedGameId: gameId });
-      const result: ArchiveImportResult = { file: path.basename(file), gameId, version, dlc };
+      const result: ArchiveImportResult = { file: path.basename(file), gameId, version, dlc, ...(nameWarning && { nameWarning }) };
       // Option « supprimer les archives importées » : seulement ici, donc après un import sans erreur.
       // Sinon (ou si la corbeille a échoué) : proposé par le renderer, qui ne fournit jamais de chemin.
       return await finishImportedArchive(result, archiveVolumes(file), {
-        autoTrash: (await getSettings()).autoTrashImportedArchives === true,
+        // Noms douteux : l'archive est gardée, pour la ré-extraire à la main si le jeu pose problème.
+        autoTrash: (await getSettings()).autoTrashImportedArchives === true && !nameWarning,
         trash: trashItem,
         remember: volumes => {
           const importId = crypto.randomUUID();
@@ -3356,6 +3371,36 @@ export function setupIpcHandlers(
 
     downloadImage: download,
     coverDir: () => path.join(getImgCacheDir(), '_wishlist')
+  });
+
+  // --- Extension Chrome (DLsite → liste de souhaits), serveur local tant qu'elle est installée ---
+  const extensionFolder = path.join(app.getPath('userData'), 'browser-extension');
+  const bridge = new BrowserBridge({
+    token: () => readExtensionToken(extensionFolder),
+    version: app.getVersion(),
+    states: async ids => {
+      const states: Record<string, WorkState> = {};
+      for (const id of ids) {
+        states[id] = (await isGameInLibrary(id)) ? 'library' : (await wishlistStore.get(id)) ? 'wishlist' : null;
+      }
+      return states;
+    },
+    addToWishlist: id => wishlist.add(id)
+  });
+  if (isExtensionInstalled(extensionFolder)) bridge.start().catch(error => console.error('Serveur de l\'extension Chrome :', error));
+  handle('get-browser-extension', () => extensionStatus(extensionFolder, bridge));
+  handle('install-browser-extension', async () => {
+    installExtension(path.join(app.getAppPath(), 'extension'), extensionFolder);
+    await bridge.start();
+    return extensionStatus(extensionFolder, bridge);
+  });
+  handle('uninstall-browser-extension', async () => {
+    await bridge.stop();
+    uninstallExtension(extensionFolder);
+    return extensionStatus(extensionFolder, bridge);
+  });
+  handle('reveal-browser-extension', async () => {
+    if (isExtensionInstalled(extensionFolder)) await shell.openPath(extensionFolder);
   });
 
   handle('get-wishlist', () => wishlist.list());

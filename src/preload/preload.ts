@@ -83,6 +83,10 @@ const electronAPI: ElectronAPI = {
   getWishlist: () => ipcRenderer.invoke('get-wishlist'),
   addToWishlist: (text) => ipcRenderer.invoke('add-to-wishlist', text),
   removeFromWishlist: (gameId) => ipcRenderer.invoke('remove-from-wishlist', gameId),
+  getBrowserExtension: () => ipcRenderer.invoke('get-browser-extension'),
+  installBrowserExtension: () => ipcRenderer.invoke('install-browser-extension'),
+  uninstallBrowserExtension: () => ipcRenderer.invoke('uninstall-browser-extension'),
+  revealBrowserExtension: () => ipcRenderer.invoke('reveal-browser-extension'),
   refreshWishlistItem: (gameId) => ipcRenderer.invoke('refresh-wishlist-item', gameId),
   getFollowedCircles: () => ipcRenderer.invoke('get-followed-circles'),
   followCircle: (makerId, site, name) => ipcRenderer.invoke('follow-circle', makerId, site, name),
@@ -352,6 +356,7 @@ const electronAPI: ElectronAPI = {
     };
   },
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  forgetSkippedUpdate: () => ipcRenderer.invoke('forget-skipped-update'),
   onUpdateDownloadProgress: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: UpdateDownloadProgress | null) => callback(progress);
     ipcRenderer.on('update-download-progress', listener);
