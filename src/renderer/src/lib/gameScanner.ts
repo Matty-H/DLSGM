@@ -1,4 +1,4 @@
-import { fetchGameMetadata, retryFailedThroughVpn, retryMissingImages } from './dataFetcher.js';
+import { completeMissingCreators, fetchGameMetadata, retryFailedThroughVpn, retryMissingImages } from './dataFetcher.js';
 import { loadCache } from './cacheManager.js';
 
 /**
@@ -99,6 +99,12 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
     await fetchGameMetadata(gameId, () => changed(gameId));
     await changed(gameId);
   });
+  // Fiches enregistrées sans créateur (page mal lue ou refusée) : complétées sans rien écraser.
+  try {
+    await completeMissingCreators(gameFolders, changed);
+  } catch (error) {
+    console.error('Complément des fiches incomplètes impossible :', error);
+  }
   await runWithConcurrencyLimit(gamesNeedingImages, FETCH_CONCURRENCY, async gameId => {
     await retryMissingImages(gameId);
     await changed(gameId);

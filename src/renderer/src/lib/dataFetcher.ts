@@ -1,4 +1,4 @@
-import { steamAppId } from '../../../shared/game-source';
+import { isCustomId, isGameId, steamAppId } from '../../../shared/game-source';
 import { EMPTY_DIRECT_TAG } from '../../../shared/vpn';
 import { loadCache, replaceCacheEntry, updateCacheEntry } from './cacheManager.js';
 import type { GameCacheEntry } from './cacheManager.js';
@@ -150,6 +150,46 @@ export async function retryFailedThroughVpn(
     }
   };
   await Promise.all(Array.from({ length: Math.min(VPN_CONCURRENCY, queue.length) }, worker));
+}
+
+/**
+ * Fiche DLsite enregistrée sans créateur : toute œuvre en a un, donc la page n'a pas été lue
+ * (DLsite l'a refaite le 16/12/2026, ou l'a refusée à notre IP). Une fiche modifiée à la main,
+ * en échec, ou qui n'est pas de DLsite (Steam, Custom, ID de cercle) n'est pas concernée.
+ */
+export function lacksCreator(gameId: string, entry: Partial<GameCacheEntry> | undefined): boolean {
+  if (!entry || !isGameId(gameId) || steamAppId(gameId) !== null || isCustomId(gameId)) return false;
+  if (entry.fetchFailed || entry.needsFetch || isManuallyEdited(entry as GameCacheEntry)) return false;
+  return !entry.circle && !entry.brand && !entry.publisher && !entry.label;
+}
+
+// Compléments simultanés pendant un scan (4 requêtes chacun : JP + EN).
+const COMPLETE_CONCURRENCY = 2;
+
+/**
+ * Complète, par fusion (rien d'existant n'est écrasé : `updateEntryMetadata`), les fiches sans
+ * créateur parmi `gameIds`. Un fetch direct resté sans réponse (œuvre réservée au Japon) marque la
+ * fiche `vpnOnly` puis repart aussitôt : main l'envoie dès lors par le VPN. Un échec ne casse rien :
+ * la fiche reste telle quelle et sera reprise au scan suivant.
+ */
+export async function completeMissingCreators(gameIds: string[], onChanged?: (gameId: string) => void | Promise<void>): Promise<void> {
+  const cache = await loadCache();
+  const queue = gameIds.filter(gameId => lacksCreator(gameId, cache[gameId]));
+  const worker = async () => {
+    for (let gameId = queue.shift(); gameId !== undefined; gameId = queue.shift()) {
+      try {
+        await updateEntryMetadata(gameId).catch(async error => {
+          if (!isEmptyDirect(error)) throw error;
+          await flagVpnOnly(gameId!, error);
+          return updateEntryMetadata(gameId!);
+        });
+      } catch (error) {
+        console.warn(`Fiche de ${gameId} non complétée :`, ipcMessage(error));
+      }
+      await onChanged?.(gameId);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(COMPLETE_CONCURRENCY, queue.length) }, worker));
 }
 
 /**

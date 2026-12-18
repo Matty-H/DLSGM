@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchGameMetadata, refetchGameMetadata, retryFailedThroughVpn, retryFetchGameMetadata, updateAllMetadata } from '../../src/renderer/src/lib/dataFetcher';
+import { completeMissingCreators, fetchGameMetadata, lacksCreator, refetchGameMetadata, retryFailedThroughVpn, retryFetchGameMetadata, updateAllMetadata } from '../../src/renderer/src/lib/dataFetcher';
 import { EMPTY_DIRECT_TAG } from '../../src/shared/vpn';
 
 let cache: Record<string, Record<string, unknown>>;
@@ -90,6 +90,53 @@ describe('« Réessayer » sur une fiche en échec', () => {
     await retryFetchGameMetadata('RJ6');
     expect(api.prepareVpnRetry).not.toHaveBeenCalled();
     expect(cache.RJ6).toMatchObject({ work_name: 'Trouvée' });
+  });
+});
+
+describe('fiches DLsite sans créateur', () => {
+  const full = { circle: 'Cercle', maker_id: 'RG1', genre: ['g'], sample_images: ['//x/RJ_img_smp1.jpg'] };
+
+  it('reconnaît ce qui est à compléter, et seulement cela', () => {
+    expect(lacksCreator('RJ000010', { work_name: 'x' })).toBe(true);
+    expect(lacksCreator('RJ000010', { work_name: 'x', circle: 'C' })).toBe(false);
+    expect(lacksCreator('RJ000010', { work_name: 'x', brand: 'B' })).toBe(false);
+    expect(lacksCreator('RJ000010', { work_name: 'x', manuallyEdited: true })).toBe(false);
+    expect(lacksCreator('RJ000010', { work_name: 'x', fetchFailed: true })).toBe(false);
+    expect(lacksCreator('ST000123', { work_name: 'x' })).toBe(false);
+    expect(lacksCreator('CU123456789', { work_name: 'x' })).toBe(false);
+    expect(lacksCreator('RG123456', { work_name: 'x' })).toBe(false);
+    expect(lacksCreator('RJ000010', undefined)).toBe(false);
+  });
+
+  it('complète par fusion, sans toucher aux fiches complètes ni à celles faites à la main', async () => {
+    cache = {
+      RJ000010: { work_name: 'Vide', rating: 4, imagesComplete: true },
+      RJ000011: { work_name: 'Complète', circle: 'C', imagesComplete: true },
+      RJ000012: { work_name: 'À la main', manuallyEdited: true, imagesComplete: true }
+    };
+    api.fetchGameMetadata.mockResolvedValue({ work_name: 'Vide', ...full });
+    await completeMissingCreators(['RJ000010', 'RJ000011', 'RJ000012']);
+    expect(api.fetchGameMetadata.mock.calls.map(c => c[0])).toEqual(['RJ000010']);
+    expect(cache.RJ000010).toMatchObject({ circle: 'Cercle', maker_id: 'RG1', rating: 4, sample_images: full.sample_images });
+    expect(cache.RJ000011).toEqual({ work_name: 'Complète', circle: 'C', imagesComplete: true });
+  });
+
+  it('réponse vide en direct : marquée « VPN seulement », puis reprise aussitôt', async () => {
+    cache = { RJ000010: { work_name: 'Vide', imagesComplete: true } };
+    api.fetchGameMetadata
+      .mockRejectedValueOnce(new Error(`${EMPTY_DIRECT_TAG}Page DLsite introuvable pour RJ000010`))
+      .mockResolvedValueOnce({ work_name: 'Vide', ...full });
+    await completeMissingCreators(['RJ000010']);
+    expect(api.fetchGameMetadata).toHaveBeenCalledTimes(2);
+    expect(cache.RJ000010).toMatchObject({ vpnOnly: true, circle: 'Cercle' });
+  });
+
+  it('autre erreur (réseau) : la fiche reste telle quelle, sans marque', async () => {
+    cache = { RJ000010: { work_name: 'Vide', imagesComplete: true } };
+    api.fetchGameMetadata.mockRejectedValueOnce(new Error('Connexion à DLsite impossible'));
+    await completeMissingCreators(['RJ000010']);
+    expect(api.fetchGameMetadata).toHaveBeenCalledTimes(1);
+    expect(cache.RJ000010).toEqual({ work_name: 'Vide', imagesComplete: true });
   });
 });
 

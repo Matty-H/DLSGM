@@ -1459,6 +1459,7 @@
     "Ouvrir DLSGM": "Open DLSGM",
     "Ouvrir la page de téléchargement": "Open the download page",
     "Page DLsite illisible pour {id} : le site a peut-être changé, vérifie que DLSGM est à jour.": "Unreadable DLsite page for {id}: the site may have changed, check that DLSGM is up to date.",
+    "Page DLsite introuvable pour {id}": "DLsite page not found for {id}",
     "Pas assez d'espace libre sur le disque de destination.": "Not enough free space on the destination drive.",
     "Patch introuvable.": "Patch not found.",
     "Patch invalide : désinstallation refusée.": "Invalid patch: uninstall refused.",
@@ -1535,6 +1536,7 @@
     "« Lancer en japonais » et Sandboxie ne peuvent pas encore être combinés (les deux lancent le jeu) : exclus ce jeu de la sandbox, ou décoche « Lancer en japonais ».": "“Launch in Japanese” and Sandboxie cannot be combined yet (both launch the game): exclude this game from the sandbox, or untick “Launch in Japanese”.",
     "Échec de la recherche Steam (HTTP {status}).": "Steam search failed (HTTP {status}).",
     "Échec de la requête Steam (HTTP {status}) pour {id}": "Steam request failed (HTTP {status}) for {id}",
+    "Échec de la requête de la page DLsite (HTTP {status}) pour {id}": "DLsite page request failed (HTTP {status}) for {id}",
     "Échec de la requête product-info (HTTP {status}) pour {id}": "product-info request failed (HTTP {status}) for {id}",
     "Élément introuvable : la liste a changé.": "Item not found: the list has changed.",
     "Élément non pris en charge dans l'archive : {name}": "Unsupported item in the archive: {name}"

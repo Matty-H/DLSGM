@@ -11,6 +11,24 @@ describe('œuvre sans réponse de l’endpoint ajax (réservée au Japon)', () =
     await expect(fetchWork('RJ01773277')).rejects.toBeInstanceOf(NoProductInfoError);
   });
 
+  const ajaxOk = { RJ01145932: { site_id: 'maniax', work_name: 'Titre', work_image: null, age_category: 3, work_type: 'SLN', options: '' } };
+  const withPages = (status: number) =>
+    vi.fn(async (url: string) => (String(url).includes('/ajax') ? { ok: true, status: 200, json: async () => ajaxOk } : { ok: false, status, text: async () => '' }));
+
+  it('pages work et announce en 404 : même erreur (et non une fiche vide enregistrée comme réussie)', async () => {
+    const { net } = await import('electron');
+    (net as unknown as { fetch: unknown }).fetch = withPages(404);
+    await expect(fetchWork('RJ01145932')).rejects.toBeInstanceOf(NoProductInfoError);
+  });
+
+  it('page en erreur serveur : erreur ordinaire, qui ne dit rien de l’œuvre', async () => {
+    const { net } = await import('electron');
+    (net as unknown as { fetch: unknown }).fetch = withPages(503);
+    const error = await fetchWork('RJ01145932').catch(e => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(NoProductInfoError);
+  });
+
   it('une erreur HTTP n’en est pas une', async () => {
     const { net } = await import('electron');
     (net as unknown as { fetch: unknown }).fetch = vi.fn(async () => ({ ok: false, status: 503 }));

@@ -190,12 +190,17 @@ async function fetchProductInfoJson(gameId: string, locale: string): Promise<Aja
   };
 }
 
-/** Requête HTML avec repli work -> announce (œuvres pas encore sorties), comme `_fetch_work_html`. */
+/**
+ * Requête HTML avec repli work -> announce (œuvres pas encore sorties), comme `_fetch_work_html`.
+ * `null` : DLsite répond 404 aux deux adresses (page absente, ou œuvre réservée au Japon vue
+ * d'ailleurs). Toute autre réponse (5xx, 429, 403...) est une erreur : elle ne dit rien de l'œuvre.
+ */
 async function fetchWorkHtml(siteId: string, gameId: string, locale: string): Promise<string | null> {
   const urls = ['work', 'announce'].map(
     kind => `https://www.dlsite.com/${siteId}/${kind}/=/product_id/${gameId}.html?locale=${encodeURIComponent(locale)}`
   );
 
+  const statuses: number[] = [];
   for (const url of urls) {
     const response = await dlsiteFetch(url, {
       headers: { Cookie: 'adultchecked=1', 'User-Agent': USER_AGENT },
@@ -204,8 +209,10 @@ async function fetchWorkHtml(siteId: string, gameId: string, locale: string): Pr
     if (response.status === 200) {
       return await response.text();
     }
+    statuses.push(response.status);
   }
-  return null;
+  if (statuses.every(status => status === 404)) return null;
+  throw new Error(tm('Échec de la requête de la page DLsite (HTTP {status}) pour {id}', { status: statuses.join('/'), id: gameId }));
 }
 
 type RowParserKind = 'date' | 'int' | 'maker' | 'list' | 'text';
@@ -395,10 +402,13 @@ export interface FetchedWork {
 export async function fetchWork(gameId: string, { translations = true }: { translations?: boolean } = {}): Promise<FetchedWork> {
   const ajax = await fetchProductInfoJson(gameId, 'ja_JP');
   const html = ajax.site_id ? await fetchWorkHtml(ajax.site_id, gameId, 'ja_JP') : null;
-  const details = html ? parseWorkHtml(html) : {};
+  // Page absente (404) : l'ajax seul donne une fiche vide (ni créateur, ni genres, ni exemples) qui
+  // passerait pour réussie, sans jamais déclencher le repli par le VPN. Même erreur que l'ajax vide.
+  if (!html) throw new NoProductInfoError(tm('Page DLsite introuvable pour {id}', { id: gameId }));
+  const details = parseWorkHtml(html);
   // Toute œuvre a un créateur : une page sans aucun est une page qu'on ne sait
   // plus lire. Mieux vaut échouer qu'enregistrer une fiche vidée.
-  if (html && !details.circle && !details.brand && !details.publisher && !details.label) {
+  if (!details.circle && !details.brand && !details.publisher && !details.label) {
     throw new Error(tm('Page DLsite illisible pour {id} : le site a peut-être changé, vérifie que DLSGM est à jour.', { id: gameId }));
   }
 

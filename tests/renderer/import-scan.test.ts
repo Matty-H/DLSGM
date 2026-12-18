@@ -24,7 +24,7 @@ describe('scanGames (affichage au fil du scan)', () => {
   });
 
   it("annonce les dossiers avant tout fetch, puis chaque fiche dès qu'elle est écrite — avant ses images", async () => {
-    const cache: Record<string, Record<string, unknown>> = { RJ000001: { work_name: 'Déjà là', imagesComplete: true } };
+    const cache: Record<string, Record<string, unknown>> = { RJ000001: { work_name: 'Déjà là', circle: 'Cercle', imagesComplete: true } };
     const events: string[] = [];
     (globalThis as unknown as { window: unknown }).window = {
       electronAPI: {
@@ -32,7 +32,7 @@ describe('scanGames (affichage au fil du scan)', () => {
         getCache: vi.fn(async () => structuredClone(cache)),
         fetchGameMetadata: vi.fn(async (gameId: string) => {
           events.push(`fetch ${gameId}`);
-          return { work_name: 'Nouveau' };
+          return { work_name: 'Nouveau', circle: 'Cercle' };
         }),
         replaceCacheEntry: vi.fn(async (gameId: string, data: Record<string, unknown>) => {
           cache[gameId] = data;
@@ -62,6 +62,32 @@ describe('scanGames (affichage au fil du scan)', () => {
       'images RJ000002',
       'changed RJ000002 images=true'
     ]);
+  });
+
+  it('complète une fiche déjà là mais sans créateur, sans toucher aux autres', async () => {
+    const cache: Record<string, Record<string, unknown>> = {
+      RJ000001: { work_name: 'Vide', imagesComplete: true },
+      RJ000002: { work_name: 'Complète', circle: 'Cercle', imagesComplete: true }
+    };
+    const fetched: string[] = [];
+    (globalThis as unknown as { window: unknown }).window = {
+      electronAPI: {
+        listGameFolders: vi.fn(async () => ['RJ000001', 'RJ000002']),
+        getCache: vi.fn(async () => structuredClone(cache)),
+        fetchGameMetadata: vi.fn(async (gameId: string) => {
+          fetched.push(gameId);
+          return { work_name: 'Vide', circle: 'Cercle', maker_id: 'RG1' };
+        }),
+        updateCacheEntry: vi.fn(async (gameId: string, patch: Record<string, unknown>) => {
+          cache[gameId] = { ...cache[gameId], ...patch };
+          return true;
+        }),
+        downloadGameImages: vi.fn(async () => true)
+      }
+    };
+    await scanGames();
+    expect(fetched).toEqual(['RJ000001']);
+    expect(cache.RJ000001).toMatchObject({ circle: 'Cercle', maker_id: 'RG1' });
   });
 
   // Régression : un rappel d'affichage qui échouait (rechargement du cache) arrêtait tout le scan.
