@@ -7,7 +7,7 @@ import { pipeline } from 'stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { execFile, spawn } from 'child_process';
 import Store from './store';
-import { fetchWork } from './dlsite-fetcher';
+import { fetchWork, NoProductInfoError } from './dlsite-fetcher';
 import { fetchSteamWork, searchSteamGames } from './steam-fetcher';
 import { detectGameContent } from './game-content';
 import { interleaveResults, remoteImage, searchDlsiteGames } from './dlsite-search';
@@ -27,7 +27,7 @@ import { isCustomId, isGameId, steamAppId } from '../shared/game-source';
 import { customWork } from './custom-game';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughConfiguredVpn, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
-import { resolveVpnMode } from '../shared/vpn';
+import { EMPTY_DIRECT_TAG, resolveVpnMode } from '../shared/vpn';
 import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
 import { boxFileRoot, boxNameFor, deleteGameBox, ensureGameBox, findSandboxieDir, sandboxedCommand, sandboxedPathFor } from './sandboxie';
 import { createSaveBackup, deleteSaveBackup, listSaveBackups, restoreSaveBackup } from './save-backups';
@@ -3094,12 +3094,27 @@ export function setupIpcHandlers(
     return steamAppId(gameId) !== null ? fetchSteamWork(gameId, options) : fetchWork(gameId, options);
   };
 
+  // Un jeu à qui DLsite a déjà répondu « rien » en direct (`vpnOnly`, posé par le renderer
+  // d'après l'erreur étiquetée ci-dessous) passe toujours par le VPN, fiche comme images.
+  // Seulement en mode « échec » : ailleurs, le chemin est déjà choisi par le mode.
+  const goesThroughVpn = async (gameId: string, viaVpn?: boolean): Promise<boolean> => {
+    if (!vpnOnFailure()) return false;
+    return viaVpn === true || ((await cacheStore.get(gameId)) as { vpnOnly?: boolean } | undefined)?.vpnOnly === true;
+  };
+
   handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string, options?: { viaVpn?: boolean }) => {
     assertGameId(gameId);
     const fetchIt = () => fetchAnyWork(gameId);
-    const { metadata, genreTranslations: learned } = await (options?.viaVpn && vpnOnFailure() ? throughVpn(fetchIt) : fetchIt());
-    await genreTranslations.learn(learned);
-    return metadata;
+    const viaVpn = await goesThroughVpn(gameId, options?.viaVpn);
+    try {
+      const { metadata, genreTranslations: learned } = await (viaVpn ? throughVpn(fetchIt) : fetchIt());
+      await genreTranslations.learn(learned);
+      return metadata;
+    } catch (error) {
+      // Réponse vide obtenue en direct : le renderer en fera un `vpnOnly`. En `killswitch`, « direct » n'existe pas.
+      if (error instanceof NoProductInfoError && !viaVpn && vpnMode() !== 'killswitch') throw new Error(EMPTY_DIRECT_TAG + error.message);
+      throw error;
+    }
   });
 
   // --- Dictionnaire des tags ---
@@ -3329,7 +3344,7 @@ export function setupIpcHandlers(
 
       return allSucceeded;
     };
-    return options?.viaVpn && vpnOnFailure() ? throughVpn(downloadAll) : downloadAll();
+    return (await goesThroughVpn(gameId, options?.viaVpn)) ? throughVpn(downloadAll) : downloadAll();
   });
 
   // --- Liste de souhaits ---

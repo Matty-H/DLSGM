@@ -159,6 +159,9 @@ export function parseTableDate(rawText: string): string | null {
   return null;
 }
 
+/** L'endpoint ajax n'a rien renvoyé pour cet ID (œuvre réservée au Japon, ou retirée). */
+export class NoProductInfoError extends Error {}
+
 async function fetchProductInfoJson(gameId: string, locale: string): Promise<AjaxProductInfo> {
   const url = `https://www.dlsite.com/maniax/product/info/ajax?product_id=${encodeURIComponent(gameId)}&locale=${encodeURIComponent(locale)}`;
   const response = await dlsiteFetch(url, {
@@ -171,7 +174,7 @@ async function fetchProductInfoJson(gameId: string, locale: string): Promise<Aja
   const data = await response.json() as Record<string, Record<string, unknown>>;
   const info = data[gameId];
   if (!info) {
-    throw new Error(tm('Aucune donnée product-info pour {id}', { id: gameId }));
+    throw new NoProductInfoError(tm('Aucune donnée product-info pour {id}', { id: gameId }));
   }
 
   return {

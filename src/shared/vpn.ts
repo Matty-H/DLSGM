@@ -11,6 +11,14 @@ export const VPN_MODES = ['off', 'failure', 'killswitch'] as const;
 export type VpnMode = (typeof VPN_MODES)[number];
 
 /**
+ * Début du message d'erreur d'un fetch **direct** que DLsite a laissé sans
+ * réponse (ajax vide : œuvre réservée au Japon). Main l'ajoute, le renderer le
+ * reconnaît (sans dépendre de la langue du message) puis le retire : il pose
+ * alors `vpnOnly` sur la fiche. Les erreurs perdent leur classe à travers l'IPC.
+ */
+export const EMPTY_DIRECT_TAG = '[vpn-only] ';
+
+/**
  * Mode effectif. Jamais choisi : un proxy déjà réglé servait à tout, sans
  * repli en direct (`killswitch`) ; sinon désactivé.
  */

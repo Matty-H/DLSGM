@@ -605,7 +605,6 @@ export default function App() {
             isAnyGameRunning={library.isAnyGameRunning}
             onUpdateGame={library.updateGame}
             onReplaceGame={library.replaceGame}
-            onRemoveGame={library.removeGame}
             onChooseExecutable={library.chooseExecutable}
             onOpenFolder={handleOpenFolder}
             onDeleteFolder={handleDeleteGameFolder}

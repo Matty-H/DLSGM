@@ -1,4 +1,5 @@
 import { steamAppId } from '../../../shared/game-source';
+import { EMPTY_DIRECT_TAG } from '../../../shared/vpn';
 import { loadCache, replaceCacheEntry, updateCacheEntry } from './cacheManager.js';
 import type { GameCacheEntry } from './cacheManager.js';
 
@@ -16,7 +17,19 @@ import type { GameCacheEntry } from './cacheManager.js';
  * cache peut être la seule copie restante de ses métadonnées.
  */
 
-const ipcMessage = (error: unknown) => (error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const ipcMessage = (error: unknown) =>
+  (error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(EMPTY_DIRECT_TAG, '');
+
+/** DLsite a laissé ce fetch direct sans réponse (œuvre réservée au Japon) : main l'a étiqueté. */
+const isEmptyDirect = (error: unknown): boolean => (error as Error)?.message?.includes(EMPTY_DIRECT_TAG) === true;
+
+/**
+ * Note sur la fiche qu'elle ne se récupère que par le VPN : main ne la tentera
+ * plus jamais en direct (fiche comme images). Sans effet si la fiche n'existe pas.
+ */
+async function flagVpnOnly(gameId: string, error: unknown): Promise<void> {
+  if (isEmptyDirect(error)) await updateCacheEntry(gameId, { vpnOnly: true });
+}
 
 /** La fiche sans ce qui décrit une tentative de récupération précédente. */
 function withoutFetchState(entry: GameCacheEntry): GameCacheEntry {
@@ -66,11 +79,13 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
     const existingEntry = (await loadCache())[gameId];
     if (existingEntry && !existingEntry.fetchFailed) {
       console.warn(`Fiche existante conservée pour ${gameId} malgré l'erreur.`);
+      await flagVpnOnly(gameId, error);
       return false;
     }
     await replaceCacheEntry(gameId, {
       ...(existingEntry && withoutFetchState(existingEntry)),
       work_name: gameId,
+      ...(isEmptyDirect(error) && { vpnOnly: true }),
       error: ipcMessage(error),
       fetchFailed: true,
       lastFetchAttempt: new Date().toISOString()
@@ -204,7 +219,8 @@ function keepKnownFields<T extends object>(gameId: string, metadata: T): T {
 export async function refetchGameMetadata(gameId: string): Promise<boolean> {
   let viaVpn = false;
   const data = await window.electronAPI.fetchGameMetadata(gameId).catch(async error => {
-    if (!(await window.electronAPI.prepareVpnRetry())) throw error;
+    await flagVpnOnly(gameId, error);
+    if (!(await window.electronAPI.prepareVpnRetry())) throw new Error(ipcMessage(error));
     viaVpn = true;
     return window.electronAPI.fetchGameMetadata(gameId, { viaVpn });
   });
@@ -288,6 +304,7 @@ export async function updateAllMetadata(
       try {
         if (await updateEntryMetadata(gameId)) result.updated.push(gameId);
       } catch (error) {
+        await flagVpnOnly(gameId, error);
         result.failed.push({ gameId, error: ipcMessage(error) });
       }
       options.onProgress?.(++done, ids.length);

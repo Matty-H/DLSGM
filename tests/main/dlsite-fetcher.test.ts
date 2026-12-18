@@ -2,7 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ net: {}, session: {} }));
 
-import { pairGenreTranslations, parseAjaxTimestamp, parseOptions, parseTableDate, parseWorkHtml } from '../../src/main/dlsite-fetcher';
+import { fetchWork, NoProductInfoError, pairGenreTranslations, parseAjaxTimestamp, parseOptions, parseTableDate, parseWorkHtml } from '../../src/main/dlsite-fetcher';
+
+describe('œuvre sans réponse de l’endpoint ajax (réservée au Japon)', () => {
+  it('lève NoProductInfoError : main en fait le drapeau « VPN seulement »', async () => {
+    const { net } = await import('electron');
+    (net as unknown as { fetch: unknown }).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => [] }));
+    await expect(fetchWork('RJ01773277')).rejects.toBeInstanceOf(NoProductInfoError);
+  });
+
+  it('une erreur HTTP n’en est pas une', async () => {
+    const { net } = await import('electron');
+    (net as unknown as { fetch: unknown }).fetch = vi.fn(async () => ({ ok: false, status: 503 }));
+    const error = await fetchWork('RJ01773277').catch(e => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(NoProductInfoError);
+  });
+});
 
 describe('parseTableDate', () => {
   it.each([

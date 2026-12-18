@@ -1173,6 +1173,12 @@ export interface GameMetadata {
   manuallyEdited?: boolean;
   /** Fiche en échec dont la dernière tentative passait déjà par le VPN : pas refaite automatiquement à chaque scan. */
   failedThroughVpn?: boolean;
+  /**
+   * DLsite a déjà répondu « rien » à un fetch direct de ce jeu (œuvre réservée au
+   * Japon) : en mode VPN « échec », main le traite toujours par le VPN (fiche et
+   * images), sans plus rien tenter en direct. Posé automatiquement, jamais retiré.
+   */
+  vpnOnly?: boolean;
   /** Fiche en échec reprise d'un ID de créateur : le prochain scan la récupère (migrations/maker-id.ts). */
   needsFetch?: boolean;
 

@@ -33,7 +33,7 @@ export interface MakerIdDeps {
 // Champs de la fiche elle-même ou de sa récupération : jamais repris dans une fiche existante.
 const NOT_CARRIED = new Set([
   'work_name', 'work_image', 'sample_images', 'imagesComplete', 'imagesVersion', 'manuallyEdited',
-  'fetchFailed', 'error', 'lastFetchAttempt', 'failedThroughVpn', 'needsFetch', 'adoptedFrom',
+  'fetchFailed', 'error', 'lastFetchAttempt', 'failedThroughVpn', 'vpnOnly', 'needsFetch', 'adoptedFrom',
   'playSessions', 'totalPlayTime', 'lastPlayed', 'collections'
 ]);
 
@@ -64,8 +64,8 @@ async function moveCacheEntry(cache: RecordStore, oldId: string, newId: string):
   if (!old) return;
   // Fiche en échec (le cas normal d'un ID de créateur) : reprise, puis récupérée par le scan suivant.
   const copy: Doc = old.fetchFailed
-    ? { ...old, work_name: newId, needsFetch: true, error: undefined, failedThroughVpn: false }
-    : { ...old };
+    ? { ...old, work_name: newId, needsFetch: true, error: undefined, failedThroughVpn: false, vpnOnly: undefined }
+    : { ...old, vpnOnly: undefined };
   if (!(await cache.insert(newId, { ...copy, adoptedFrom: [oldId] }))) {
     if (!(await cache.update(newId, current => mergePersonal(current, old, oldId)))) return;
   }

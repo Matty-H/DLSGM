@@ -26,7 +26,6 @@ export interface GameInfoPanelProps {
   isAnyGameRunning: boolean;
   onUpdateGame: (gameId: string, patch: Record<string, any>) => void;
   onReplaceGame: (gameId: string, data: Record<string, any>) => void;
-  onRemoveGame: (gameId: string) => Promise<void>;
   onChooseExecutable: (gameId: string) => void;
   onOpenFolder: (gameId: string) => void;
   onDeleteFolder: (gameId: string) => void;
@@ -65,7 +64,6 @@ export default function GameInfoPanel({
   isAnyGameRunning,
   onUpdateGame,
   onReplaceGame,
-  onRemoveGame,
   onChooseExecutable,
   onOpenFolder,
   onDeleteFolder,
@@ -142,9 +140,8 @@ export default function GameInfoPanel({
               gameId={gameId}
               error={gameData.error}
               onRetry={() => {
-                onRemoveGame(gameId)
-                  .then(() => retryFetchGameMetadata(gameId))
-                  .then(onAfterRetryFetch);
+                // La fiche en échec reste en place (temps de jeu, drapeau « VPN seulement »...) : le fetch la reprend.
+                retryFetchGameMetadata(gameId).then(onAfterRetryFetch);
                 onClose();
               }}
               onManualEdit={() => setIsEditing(true)}

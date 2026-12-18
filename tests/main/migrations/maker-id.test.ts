@@ -47,6 +47,12 @@ async function oldData() {
 }
 
 describe('reprise des données d’un ID de créateur', () => {
+  it('ne passe pas à l’ID réel le drapeau « VPN seulement » de l’ID de créateur', async () => {
+    await cache.set('RG12345', { ...oldEntry, vpnOnly: true });
+    await adoptMakerData('RG12345', 'RJ123456', deps);
+    expect(await cache.get('RJ123456')).not.toHaveProperty('vpnOnly', true);
+  });
+
   it('déplace fiche, images, copies de saves, dossier de travail et macros', async () => {
     await oldData();
     await adoptMakerData('RG12345', 'RJ123456', deps);

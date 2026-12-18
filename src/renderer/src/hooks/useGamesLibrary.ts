@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loadCache, updateCacheEntry, replaceCacheEntry, deleteCacheEntry } from '../lib/cacheManager.js';
+import { loadCache, updateCacheEntry, replaceCacheEntry } from '../lib/cacheManager.js';
 import { scanGames } from '../lib/gameScanner.js';
 import { isBulkScan } from '../lib/newGames.js';
 import { launchGame as launchGameIpc, chooseGameExecutable } from '../lib/osHandler.js';
@@ -129,16 +129,6 @@ export function useGamesLibrary() {
     replaceCacheEntry(gameId, data as any);
   }, []);
 
-  /** Supprime une entrée du cache (ex: "Réessayer" sur un échec de fetch) et persiste. */
-  const removeGame = useCallback(async (gameId: string) => {
-    setCache(prev => {
-      const next = { ...prev };
-      delete next[gameId];
-      return next;
-    });
-    await deleteCacheEntry(gameId);
-  }, []);
-
   /** Choisit (et mémorise côté main) l'exécutable à lancer pour ce jeu. */
   const chooseExecutable = useCallback(async (gameId: string) => {
     const executablePath = await chooseGameExecutable(gameId);
@@ -180,7 +170,6 @@ export function useGamesLibrary() {
     launch,
     updateGame,
     replaceGame,
-    removeGame,
     chooseExecutable,
     getWorkImageSrc,
     getSampleImageSrc
