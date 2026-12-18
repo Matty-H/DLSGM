@@ -121,8 +121,9 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
     const updatedData: any = {
       ...gameData,
       work_name: name,
-      circle: creator,
-      author: creator,
+      // Sans espaces autour : le filtre « même cercle » compare le texte.
+      circle: creator.trim(),
+      author: creator.trim(),
       release_date: ddmmToISO(releaseDate),
       category,
       ...(custom && { age_category: age }),

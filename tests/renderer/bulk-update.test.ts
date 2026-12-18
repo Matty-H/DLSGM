@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isManuallyEdited, updateAllMetadata } from '../../src/renderer/src/lib/dataFetcher';
-import { matchesCreator } from '../../src/renderer/src/lib/filterManager';
+import { creatorValues, matchesCreator } from '../../src/renderer/src/lib/filterManager';
 import type { GameCacheEntry } from '../../src/renderer/src/lib/cacheManager';
 
 type Cache = Record<string, Record<string, unknown>>;
@@ -176,5 +176,14 @@ describe('matchesCreator', () => {
     // Fiche restreinte en Europe, jamais mise à jour : son nom anglais est celui du cercle cliqué.
     expect(matchesCreator({ circle: 'cat 3' } as GameCacheEntry, { ...byId, otherNames: ['cat 3'] })).toBe(true);
     expect(matchesCreator({ circle: 'Autre', circle_en: '猫3' } as GameCacheEntry, { field: 'circle', value: '猫3' })).toBe(true);
+  });
+  // Régression : un jeu Custom saisi à la main avec une espace devant son cercle échappait au filtre du jeu DLsite.
+  it('ignore les espaces autour du nom (cercle saisi à la main)', () => {
+    const custom = { circle: ' ティッシュはこ', author: ' ティッシュはこ' } as unknown as GameCacheEntry;
+    const fromDlsite = { field: 'circle' as const, value: 'ティッシュはこ', makerId: 'RG01012345' };
+    expect(matchesCreator(custom, fromDlsite)).toBe(true);
+    expect(matchesCreator({ circle: 'ティッシュはこ' } as GameCacheEntry, { field: 'circle', value: ' ティッシュはこ ' })).toBe(true);
+    expect(matchesCreator({ circle: 'Autre cercle' } as GameCacheEntry, fromDlsite)).toBe(false);
+    expect(creatorValues(custom, 'author')).toEqual(['ティッシュはこ']);
   });
 });

@@ -55,15 +55,16 @@ export function matchesCreator(game: GameCacheEntry, filter: CreatorFilter): boo
   if ((filter.field === 'circle' || filter.field === 'brand') && filter.makerId && typeof gameMakerId === 'string' && gameMakerId) {
     return gameMakerId === filter.makerId;
   }
-  const names = [filter.value, ...(filter.otherNames ?? [])].filter((n): n is string => Boolean(n));
+  // Espaces autour ignorés : un nom saisi à la main (" ティッシュはこ") reste le même cercle.
+  const names = [filter.value, ...(filter.otherNames ?? [])].filter((n): n is string => Boolean(n)).map(n => n.trim());
   const gameNames = creatorValues(game, filter.field);
-  if (filter.field === 'circle' && typeof game.circle_en === 'string') gameNames.push(game.circle_en);
+  if (filter.field === 'circle' && typeof game.circle_en === 'string') gameNames.push(game.circle_en.trim());
   return gameNames.some(name => names.includes(name));
 }
 
-/** Valeurs d'un champ créateur d'une fiche (chaîne ou liste selon le champ). */
+/** Valeurs d'un champ créateur d'une fiche (chaîne ou liste selon le champ), sans espaces autour. */
 export function creatorValues(game: GameCacheEntry, field: CreatorField): string[] {
   const value = (game as Record<string, unknown>)[field];
-  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string' && v.trim() !== '');
-  return typeof value === 'string' && value.trim() !== '' ? [value] : [];
+  const values = Array.isArray(value) ? value : [value];
+  return values.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim());
 }
