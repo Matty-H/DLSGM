@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: Settings = {
   autoBackupSaves: true,
   closeToTray: false,
   autoTrashImportedArchives: false,
+  autoImportSortedIds: false,
   checkUpdatesOnStartup: true,
   uiLanguage: 'system',
   theme: 'neon',

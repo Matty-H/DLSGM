@@ -6,7 +6,7 @@ vi.mock('electron', () => ({ app: { getPath: () => '' }, net: {}, session: {} })
 
 import { compareGameFolders, contentRoot } from '../../src/main/game-compare';
 import { findUnidentifiedFolders } from '../../src/main/folder-rename';
-import { importLooseFolder, listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount, type ReplaceDeps } from '../../src/main/loose-folder';
+import { checkExternalFolder, importLooseFolder, importLooseItem, listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount, type ReplaceDeps } from '../../src/main/loose-folder';
 import { makeTempDir, removeTempDir, writeTree } from '../helpers';
 
 let root: string;
@@ -110,6 +110,74 @@ describe('dossier en vrac', () => {
     expect(read('RJ01234567/.dlsgm/install.json')).toContain('Titre v1.2');
     expect(() => importLooseFolder(path.join(root, 'Vrac', 'Autre'), root, 'RJ01234567')).toThrow();
     expect(exists('Vrac/Autre/Game.exe')).toBe(true);
+  });
+});
+
+describe('dossier à ranger hors bibliothèque', () => {
+  const crossDisk = () =>
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('cross-device link not permitted'), { code: 'EXDEV' });
+    });
+
+  it('accepte un dossier ordinaire, refuse un jeu, un dossier technique ou une bibliothèque', () => {
+    writeTree(root, {
+      'lib/.keep': '',
+      'Telechargements/RJ01234567.zip': '',
+      'Dossier jeu/Game.exe': '',
+      'RJ01234567/readme.txt': '',
+      '.cache/x': ''
+    });
+    const roots = [path.join(root, 'lib')];
+    expect(checkExternalFolder(roots, path.join(root, 'Telechargements'))).toBe(path.join(root, 'Telechargements'));
+    for (const refused of ['Dossier jeu', 'RJ01234567', '.cache', 'lib', 'absent']) {
+      expect(() => checkExternalFolder(roots, path.join(root, refused)), refused).toThrow();
+    }
+    expect(() => checkExternalFolder(roots, 42)).toThrow();
+  });
+
+  it('copie un dossier d’un autre disque dans la bibliothèque, puis envoie l’original à la corbeille', async () => {
+    writeTree(root, { 'lib/.keep': '', 'dl/Mon jeu/Game.exe': 'exe', 'dl/Mon jeu/data/a.bin': 'bin' });
+    const dir = path.join(root, 'dl');
+    const trashed: string[] = [];
+    const rename = crossDisk();
+    try {
+      const result = await importLooseItem(
+        { roots: [path.join(root, 'lib')], root: path.join(root, 'lib'), dir },
+        looseItem(dir, 'Mon jeu'),
+        'RJ01234567',
+        {},
+        { passwords: async () => [], trash: async target => void trashed.push(target) }
+      );
+      expect(result).toEqual({});
+    } finally {
+      rename.mockRestore();
+    }
+    expect(read('lib/RJ01234567/data/a.bin')).toBe('bin');
+    expect(fs.readdirSync(path.join(root, 'lib')).filter(name => name.startsWith('.dlsgm-copy'))).toEqual([]);
+    expect(trashed).toEqual([path.join(dir, 'Mon jeu')]);
+  });
+
+  it('garde l’original et ne laisse rien de provisoire si la copie échoue', async () => {
+    writeTree(root, { 'lib/.keep': '', 'dl/Mon jeu/Game.exe': 'exe' });
+    const dir = path.join(root, 'dl');
+    const rename = crossDisk();
+    const cp = vi.spyOn(fs.promises, 'cp').mockRejectedValueOnce(new Error('disque plein'));
+    try {
+      await expect(
+        importLooseItem(
+          { roots: [path.join(root, 'lib')], root: path.join(root, 'lib'), dir },
+          looseItem(dir, 'Mon jeu'),
+          'RJ01234567',
+          {},
+          { passwords: async () => [], trash: async () => {} }
+        )
+      ).rejects.toThrow('disque plein');
+    } finally {
+      rename.mockRestore();
+      cp.mockRestore();
+    }
+    expect(exists('dl/Mon jeu/Game.exe')).toBe(true);
+    expect(fs.readdirSync(path.join(root, 'lib'))).toEqual(['.keep']);
   });
 });
 

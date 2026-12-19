@@ -29,6 +29,7 @@ export interface AppSettings {
   autoBackupSaves: boolean;
   closeToTray: boolean;
   autoTrashImportedArchives?: boolean;
+  autoImportSortedIds?: boolean;
   workspaceFolder: string;
   /** Autres dossiers de bibliothèque (le principal est destinationFolder). */
   extraLibraryFolders?: string[];

@@ -47,6 +47,22 @@ export function resolveLooseFolder(roots: string[], folderPath: unknown): { dir:
 }
 
 /**
+ * Dossier à ranger choisi par l'utilisateur hors de ses bibliothèques
+ * (téléchargements, disque externe) : un vrai dossier qui n'est ni un jeu
+ * (nommé d'après un ID, ou avec un exécutable à sa racine) ni technique.
+ * Ses jeux iront dans la bibliothèque de destination qu'il choisira.
+ */
+export function checkExternalFolder(roots: string[], folderPath: unknown): string {
+  const dir = typeof folderPath === 'string' && folderPath ? path.resolve(folderPath) : '';
+  const name = path.basename(dir);
+  const usable = dir !== '' && fs.existsSync(dir) && fs.statSync(dir).isDirectory() && name !== '' && !name.startsWith('.') && !isGameId(name);
+  if (!usable || hasExecutable(dir) || roots.some(root => path.relative(root, dir) === '')) {
+    throw new Error(tm('Ce dossier ne peut pas être rangé : un jeu, un dossier technique ou une bibliothèque.'));
+  }
+  return dir;
+}
+
+/**
  * Ce qui reste à ranger dans un dossier de bibliothèque, pour le proposer :
  * 0 s'il n'y a ni archive jamais importée ni plusieurs jeux sans ID.
  */
@@ -157,8 +173,33 @@ export async function trashSortedArchive(item: LooseItem & { path: string }, tra
 }
 
 /**
- * Range un élément sous son ID : un dossier est renommé dans `root`, une
- * archive extraite dans `root` puis mise à la corbeille. `extract` : extraite
+ * Un dossier venu d'un autre disque ne se renomme pas : copié sous un nom
+ * provisoire dans la bibliothèque, renommé, puis l'original part à la corbeille
+ * (une copie ratée est effacée, l'original reste intact).
+ */
+async function moveFolderAcrossDisks(source: string, root: string, gameId: string, trash: LooseImportDeps['trash']): Promise<void> {
+  const target = path.join(root, gameId);
+  if (!isGameId(gameId) || fs.existsSync(target)) throw new Error(tm('{id} existe déjà.', { id: gameId }));
+  const temporary = path.join(root, `.dlsgm-copy-${Date.now()}`);
+  try {
+    await fs.promises.cp(source, temporary, { recursive: true });
+    await fs.promises.rename(temporary, target);
+  } catch (error) {
+    await fs.promises.rm(temporary, { recursive: true, force: true });
+    throw error;
+  }
+  rememberOrigin(target, path.basename(source));
+  try {
+    await trash(source);
+  } catch (error) {
+    throw new Error(tm("{id} est copié dans la bibliothèque, mais le dossier d'origine n'a pas pu aller à la corbeille : {error}", { id: gameId, error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
+/**
+ * Range un élément sous son ID : un dossier est renommé dans `root` (copié si
+ * c'est un autre disque), une archive extraite dans `root` puis mise à la
+ * corbeille. `extract` : extraite
  * dans le dossier rangé pour être comparée à la copie installée, l'archive
  * restant jusqu'au remplacement. Si ce dossier est une racine de bibliothèque,
  * `<racine>/<ID>` serait un jeu (affiché et lancé à la place de celui d'un
@@ -175,7 +216,12 @@ export async function importLooseItem(
   const installed = locateGame(roots, gameId);
   if (!extract && installed) return { error: tm("{id} est déjà dans la bibliothèque : rien n'a été importé.", { id: gameId }) };
   if (item.kind === 'folder') {
-    importLooseFolder(item.path, root, gameId);
+    try {
+      importLooseFolder(item.path, root, gameId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+      await moveFolderAcrossDisks(item.path, root, gameId, deps.trash);
+    }
     return {};
   }
   const beside = extract && installed !== null && path.relative(root, dir) === '';
