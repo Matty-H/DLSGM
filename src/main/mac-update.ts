@@ -2,6 +2,9 @@ import { execFile, spawn } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+
+// Chemins macOS : toujours POSIX, quelle que soit la plateforme qui exécute (tests sous Windows en CI).
+const posix = path.posix;
 import { app } from 'electron';
 import log from 'electron-log';
 import { appFetch } from './dlsite-net';
@@ -63,7 +66,7 @@ export function pickMacZip(files: MacUpdateFile[], arch: string): MacUpdateFile 
 
 /** Bundle `.app` qui contient l'exécutable (…/DLSGM.app/Contents/MacOS/DLSGM). */
 export function bundlePath(exePath: string): string | null {
-  const bundle = path.resolve(exePath, '..', '..', '..');
+  const bundle = posix.resolve(exePath, '..', '..', '..');
   return bundle.endsWith('.app') ? bundle : null;
 }
 
@@ -78,7 +81,7 @@ export function replaceableBundle(exePath: string, access: (p: string, mode: num
   if (!bundle || bundle.includes('/AppTranslocation/')) return null;
   try {
     // Le dossier parent pour renommer, le bundle lui-même pour changer son `..`.
-    access(path.dirname(bundle), fs.constants.W_OK);
+    access(posix.dirname(bundle), fs.constants.W_OK);
     access(bundle, fs.constants.W_OK);
     return bundle;
   } catch {
