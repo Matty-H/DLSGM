@@ -99,6 +99,8 @@ export interface AppSettings {
   closeToTray: boolean;
   /** Mettre à la corbeille l'archive (toutes ses parties) d'un jeu importé sans erreur. */
   autoTrashImportedArchives?: boolean;
+  /** Au rangement d'un dossier, importer d'office les éléments dont l'ID est connu et qui ne sont pas encore installés. */
+  autoImportSortedIds?: boolean;
   /**
    * Racine des dossiers de travaux (data mining...) : `<racine>/<ID>/`.
    * Vide = Documents/DLSGM/Work. Voir src/main/workspace.ts.
@@ -914,6 +916,13 @@ export interface LooseFolderListing {
   ignored?: number;
 }
 
+/** Dossier choisi pour être rangé ; `roots` : bibliothèques où ranger ses jeux, à choisir (vide s'il est déjà dans l'une d'elles). */
+export interface PickedLooseFolder {
+  path: string;
+  name: string;
+  roots: string[];
+}
+
 /** Dossier de bibliothèque où il reste des jeux à ranger. */
 export interface SortableFolder {
   path: string;
@@ -1501,6 +1510,10 @@ export interface ElectronAPI {
   /** Sans dossier : tous ; sinon ceux de ce dossier. */
   restoreIgnoredItems(folderPath?: string): Promise<void>;
   findSortableFolders(): Promise<SortableFolder[]>;
+  /** Boîte de dialogue : un dossier quelconque à ranger. Null si annulée ; refuse un jeu ou un dossier technique. */
+  pickLooseFolder(): Promise<PickedLooseFolder | null>;
+  /** Bibliothèque où ranger les jeux d'un dossier choisi hors bibliothèque (`PickedLooseFolder.roots`). */
+  setLooseDestination(folderPath: string, root: string): Promise<void>;
   /** Montre dans l'explorateur le dossier à ranger, ou l'un de ses éléments. */
   revealLooseItem(folderPath: string, name?: string): Promise<void>;
   /** Range l'élément dans la bibliothèque ; `extract` : archive extraite dans le dossier en vrac (pour la comparer). */

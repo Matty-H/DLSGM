@@ -7,6 +7,7 @@ import DlsiteResults from '../ArchiveIdDialog/DlsiteResults';
 import CoverThumb from '../ArchiveIdDialog/CoverThumb';
 import ComparisonView from './ComparisonView';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
+import { autoImportCandidates } from '../../lib/looseAutoImport.js';
 import { t } from '../../lib/i18n.js';
 import { createSerialQueue } from '../../../../shared/serial-queue';
 import type { LooseActivity } from '../../hooks/useLooseSorting';
@@ -18,6 +19,8 @@ export interface LooseFolderDialogProps {
   /** Fenêtre fermée ou bouton panique : rien n'est affiché, les opérations continuent. */
   hidden: boolean;
   blurAdultContent: boolean;
+  /** Réglage « importer d'office ceux dont l'ID est connu » : à l'ouverture, les importe en file. */
+  autoImportIds: boolean;
   onClose: () => void;
   /** Un élément vient d'être rangé : la bibliothèque est à rescanner. */
   onChanged: () => void;
@@ -41,7 +44,7 @@ const archiveMessage = (trashed: boolean | undefined) =>
  * confirmée par l'utilisateur), puis importé, comparé, substitué à la copie
  * installée, ignoré (« Ignorer ») ou mis à la corbeille. Rien ne se range sans ID.
  */
-export default function LooseFolderDialog({ path, name, hidden, blurAdultContent, onClose, onChanged, onRemoved, onActivity, onSortFolder }: LooseFolderDialogProps) {
+export default function LooseFolderDialog({ path, name, hidden, blurAdultContent, autoImportIds, onClose, onChanged, onRemoved, onActivity, onSortFolder }: LooseFolderDialogProps) {
   // Couverture et vrai titre par ID ; null = introuvable.
   const [previews, setPreviews] = useState<Record<string, GamePreview | null>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, string>>({});
@@ -222,6 +225,16 @@ export default function LooseFolderDialog({ path, name, hidden, blurAdultContent
     });
 
   const compare = (item: LooseItem, gameId: string) => act(item.name, () => showComparison(item.name, gameId));
+
+  // Réglage « importer d'office » : une seule fois, à la première liste lue. Seuls
+  // les éléments dont l'ID est déjà connu (nom, steam_appid.txt) et pas installés ;
+  // le reste (déjà installé, sans ID) attend l'utilisateur.
+  const autoImported = useRef(false);
+  useEffect(() => {
+    if (!autoImportIds || !listing || autoImported.current) return;
+    autoImported.current = true;
+    for (const { item, gameId } of autoImportCandidates(listing)) runImport(item, gameId, false);
+  }, [autoImportIds, listing]);
 
   useEffect(() => {
     if (hidden || !revealed || !comparisons[revealed]) return;

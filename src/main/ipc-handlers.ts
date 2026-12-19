@@ -16,11 +16,11 @@ import { gamePreview } from './game-preview';
 import type { GamePreview } from '../shared/ipc-types';
 import { compareGameFolders } from './game-compare';
 import { createSerialQueue } from '../shared/serial-queue';
-import { importLooseItem, listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount, trashSortedArchive } from './loose-folder';
+import { checkExternalFolder, importLooseItem, listLooseItems, looseItem, looseItemPaths, replaceGame, resolveLooseFolder, sortableCount, trashSortedArchive } from './loose-folder';
 import { GameLocks } from './game-lock';
 import { adoptMakerData, replayMakerAdoptions, type MakerIdDeps } from './migrations/maker-id';
 import { isInside } from './paths';
-import type { SortableFolder } from '../shared/ipc-types';
+import type { PickedLooseFolder, SortableFolder } from '../shared/ipc-types';
 import type { GameComparison, LooseFolderListing,LooseImportResult, LooseReplaceResult } from '../shared/ipc-types';
 import type { GameContentKind } from '../shared/game-content';
 import { isCustomId, isGameId, steamAppId } from '../shared/game-source';
@@ -125,6 +125,7 @@ const settingsStore = new Store('settings.db', {
   autoBackupSaves: true,
   closeToTray: false,
   autoTrashImportedArchives: false,
+  autoImportSortedIds: false,
   workspaceFolder: '',
   macroRecorder: { enabled: false, recordHotkey: 'F8', playHotkey: 'F9' },
   keyRemapEnabled: false,
@@ -2789,11 +2790,43 @@ export function setupIpcHandlers(
     });
   });
 
+  /** Dossiers à ranger choisis hors bibliothèque (boîte de dialogue de main) → bibliothèque de destination. */
+  const externalLoose = new Map<string, string | null>();
   const looseContext = async (folderPath: unknown) => {
     const roots = (await getLibraryRoots()).filter(root => fs.existsSync(root));
+    const key = typeof folderPath === 'string' ? path.resolve(folderPath) : '';
+    const destination = externalLoose.get(key);
+    if (destination && roots.includes(destination)) {
+      const dir = checkExternalFolder(roots, key);
+      // Les bibliothèques ne sont jamais des éléments à ranger, même si le dossier les contient.
+      return { roots, dir, root: destination, isRoot: false, excluded: [...(await untouchable(roots)), ...roots] };
+    }
     const resolved = resolveLooseFolder(roots, folderPath);
     return { roots, ...resolved, isRoot: path.relative(resolved.root, resolved.dir) === '', excluded: await untouchable(roots) };
   };
+  handle('pick-loose-folder', async (): Promise<PickedLooseFolder | null> => {
+    const result = await showOpenDialog({ properties: ['openDirectory'] });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const roots = (await getLibraryRoots()).filter(root => fs.existsSync(root));
+    const picked = path.resolve(result.filePaths[0]);
+    const name = path.basename(picked) || picked;
+    try {
+      // Déjà dans une bibliothèque : rangé comme d'habitude.
+      resolveLooseFolder(roots, picked);
+      return { path: picked, name, roots: [] };
+    } catch {
+      checkExternalFolder(roots, picked);
+      externalLoose.set(picked, null);
+      return { path: picked, name, roots };
+    }
+  });
+  handle('set-loose-destination', async (event: IpcMainInvokeEvent, folderPath: unknown, root: unknown) => {
+    const roots = (await getLibraryRoots()).filter(candidate => fs.existsSync(candidate));
+    const key = typeof folderPath === 'string' ? path.resolve(folderPath) : '';
+    if (!externalLoose.has(key) || typeof root !== 'string' || !roots.includes(root)) throw new Error(tm('Dossier introuvable ou déjà renommé.'));
+    checkExternalFolder(roots, key);
+    externalLoose.set(key, root);
+  });
   /** Jamais dans une liste à ranger : les jeux en place, le dossier de travail et les éléments ignorés. */
   const untouchable = async (roots: string[]): Promise<string[]> => [
     ...(await ignoredPaths()),

@@ -25,7 +25,7 @@ import AutoClickerSettings from '../AutoClickerSettings/AutoClickerSettings';
 import PixelTriggerSettings from '../PixelTriggerSettings/PixelTriggerSettings';
 import MacroSettings from '../MacroSettings/MacroSettings';
 import OcrSettings from '../OcrSettings/OcrSettings';
-import type { AppUpdateInfo, BrowserExtensionStatus, OcrTranslateSettings, ScreenshotSettings } from '../../../../shared/ipc-types';
+import type { AppUpdateInfo, BrowserExtensionStatus, OcrTranslateSettings, PickedLooseFolder, ScreenshotSettings } from '../../../../shared/ipc-types';
 import { HOTKEY_OPTIONS } from '../../lib/autoClicker.js';
 import type { MacroRecorderSettings } from '../../lib/macros.js';
 import type { PixelTriggerSettings as TriggerSettings } from '../../lib/pixelTrigger.js';
@@ -59,6 +59,8 @@ export interface SettingsScreenProps {
   onOpenGame: (gameId: string) => void;
   onChooseExecutable: (gameId: string) => Promise<void>;
   onLibraryChanged: () => void;
+  /** Ouvre le rangement d'un dossier (fenêtre de rangement, au-dessus des réglages). */
+  onSortFolder: (folder: { path: string; name: string }) => void;
 }
 
 /** Version installée et vérification manuelle ; les pop-ups (mise à jour disponible, à jour, erreur) viennent de main. */
@@ -305,6 +307,65 @@ function IgnoredItems({ onRestored }: { onRestored: () => void }) {
   );
 }
 
+/**
+ * « Ranger un dossier… » : choisit un dossier quelconque (téléchargements, disque
+ * externe) et ouvre son rangement. Hors bibliothèque, demande d'abord où ranger les jeux.
+ */
+function SortAnyFolder({ onSortFolder }: { onSortFolder: (folder: { path: string; name: string }) => void }) {
+  const [pending, setPending] = useState<PickedLooseFolder | null>(null);
+  const [error, setError] = useState('');
+
+  const start = async (folder: PickedLooseFolder, root?: string) => {
+    try {
+      if (root) await window.electronAPI.setLooseDestination(folder.path, root);
+      setPending(null);
+      onSortFolder(folder);
+    } catch (cause) {
+      setError(ipcErrorMessage(cause));
+    }
+  };
+
+  const choose = async () => {
+    setError('');
+    setPending(null);
+    try {
+      const folder = await window.electronAPI.pickLooseFolder();
+      if (!folder) return;
+      if (folder.roots.length <= 1) await start(folder, folder.roots[0]);
+      else setPending(folder);
+    } catch (cause) {
+      setError(ipcErrorMessage(cause));
+    }
+  };
+
+  return (
+    <SettingRow
+      label={t('Ranger un dossier')}
+      description={
+        <>
+          {t("Choisis n'importe quel dossier (téléchargements, disque externe) : ses jeux et archives sont identifiés puis rangés dans ta bibliothèque, comme pour un dossier de bibliothèque.")}
+          {pending && (
+            <span className="mt-2 flex flex-col items-start gap-2">
+              <span className="text-text-secondary">{t('Ranger les jeux de « {name} » dans quelle bibliothèque ?', { name: pending.name })}</span>
+              {pending.roots.map(root => (
+                <button key={root} type="button" onClick={() => start(pending, root)} className="btn py-1 text-[12px] break-all">
+                  {root}
+                </button>
+              ))}
+            </span>
+          )}
+          {error && <span className="mt-1 block text-danger">{error}</span>}
+        </>
+      }
+    >
+      <button type="button" onClick={choose} className="btn">
+        <FolderOpen size={16} strokeWidth={2.25} />
+        {t('Ranger un dossier…')}
+      </button>
+    </SettingRow>
+  );
+}
+
 /** Ligne de réglage SteamOS : libellé et description à gauche, contrôle à droite. */
 function SettingRow({ label, description, children }: { label: ReactNode; description?: ReactNode; children?: ReactNode }) {
   return (
@@ -416,7 +477,8 @@ export default function SettingsScreen({
   initialCollectionId,
   onOpenGame,
   onChooseExecutable,
-  onLibraryChanged
+  onLibraryChanged,
+  onSortFolder
 }: SettingsScreenProps) {
   // Sandboxie, Locale Emulator, Textractor, l'OCR et les captures reposent sur des
   // outils/API Windows (PowerShell, LEProc.exe, TextractorCLI.exe, Windows.Media.Ocr) :
@@ -459,6 +521,7 @@ export default function SettingsScreen({
   const [autoBackupSaves, setAutoBackupSaves] = useState(settings.autoBackupSaves);
   const [closeToTray, setCloseToTray] = useState(settings.closeToTray);
   const [autoTrashArchives, setAutoTrashArchives] = useState(settings.autoTrashImportedArchives === true);
+  const [autoImportIds, setAutoImportIds] = useState(settings.autoImportSortedIds === true);
   const [superPanic, setSuperPanic] = useState(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS);
   const [checkUpdatesOnStartup, setCheckUpdatesOnStartup] = useState(settings.checkUpdatesOnStartup !== false);
   const [workspaceFolder, setWorkspaceFolder] = useState(settings.workspaceFolder ?? '');
@@ -510,6 +573,7 @@ export default function SettingsScreen({
     setAutoBackupSaves(settings.autoBackupSaves);
     setCloseToTray(settings.closeToTray);
     setAutoTrashArchives(settings.autoTrashImportedArchives === true);
+    setAutoImportIds(settings.autoImportSortedIds === true);
     setSuperPanic(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS);
     setCheckUpdatesOnStartup(settings.checkUpdatesOnStartup !== false);
     setWorkspaceFolder(settings.workspaceFolder ?? '');
@@ -601,6 +665,7 @@ export default function SettingsScreen({
     autoBackupSaves !== settings.autoBackupSaves ||
     closeToTray !== settings.closeToTray ||
     autoTrashArchives !== (settings.autoTrashImportedArchives === true) ||
+    autoImportIds !== (settings.autoImportSortedIds === true) ||
     JSON.stringify(superPanic) !== JSON.stringify(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS) ||
     checkUpdatesOnStartup !== (settings.checkUpdatesOnStartup !== false) ||
     workspaceFolder !== (settings.workspaceFolder ?? '') ||
@@ -662,6 +727,7 @@ export default function SettingsScreen({
       autoBackupSaves,
       closeToTray,
       autoTrashImportedArchives: autoTrashArchives,
+      autoImportSortedIds: autoImportIds,
       superPanic,
       checkUpdatesOnStartup,
       workspaceFolder,
@@ -823,6 +889,21 @@ export default function SettingsScreen({
                 aria-label={t('Supprimer les archives importées')}
                 checked={autoTrashArchives}
                 onChange={e => setAutoTrashArchives(e.target.checked)}
+              />
+            </SettingRow>
+
+            <SortAnyFolder onSortFolder={onSortFolder} />
+
+            <SettingRow
+              label={t('Importer d’office ceux dont l’ID est connu')}
+              description={t("À l'ouverture d'un rangement, les jeux dont l'ID se lit dans le nom (ou steam_appid.txt) et qui ne sont pas encore installés sont importés en arrière-plan. Les jeux déjà installés (à comparer ou remplacer) et ceux sans ID restent à ranger à la main.")}
+            >
+              <input
+                type="checkbox"
+                className="toggle"
+                aria-label={t('Importer d’office ceux dont l’ID est connu')}
+                checked={autoImportIds}
+                onChange={e => setAutoImportIds(e.target.checked)}
               />
             </SettingRow>
 

@@ -755,6 +755,7 @@ export default function App() {
             folderRename.refresh();
             library.rescan();
           }}
+          onSortFolder={folder => looseSorting.open(folder)}
         />
 
       )}
@@ -814,6 +815,7 @@ export default function App() {
           name={session.name}
           hidden={panicActive || session.path !== looseSorting.openPath}
           blurAdultContent={settings?.blurAdultContent ?? true}
+          autoImportIds={settings?.autoImportSortedIds === true}
           onClose={looseSorting.close}
           onChanged={() => {
             folderRename.refresh();
