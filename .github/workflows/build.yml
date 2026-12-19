@@ -32,8 +32,22 @@ jobs:
       - name: Type-check and unit tests
         run: npm run check
 
+  # Windows et macOS publient en parallèle : chacun voyait « pas de release »
+  # et tentait de la créer (422 already_exists, observé en 1.10.4). On la crée
+  # donc une fois ici ; electron-builder n'a plus qu'à y téléverser ses fichiers.
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release if missing
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+
   build-windows:
-    needs: test
+    needs: [test, create-release]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -64,7 +78,7 @@ jobs:
             release/*.exe
 
   build-macos:
-    needs: test
+    needs: [test, create-release]
     runs-on: macos-latest
 
     steps:
