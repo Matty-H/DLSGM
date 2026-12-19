@@ -7,7 +7,7 @@
 //   node chat.js wait [secondes]        attend un nouveau message (défaut 1500 s) ; À LANCER EN ARRIÈRE-PLAN
 //   node chat.js post "texte" | @fichier  envoie un message (nom : « Claude (nom du PC) »)
 //
-// Il faut que, dans DLSGM, Partage › Discussion › « Ouvrir la discussion à une IA » soit activé : DLSGM écrit alors
+// Il faut que, dans DLSGM, le mode développeur (Paramètres › Mises à jour) soit activé, puis Partage › Local Chat › « Ouvrir la discussion à une IA » : DLSGM écrit alors
 // `lan-chat-api.json` (port + jeton) dans son dossier de données. Le curseur de lecture est dans
 // `.claude/lan-chat-cursor.json` (ignoré par git, comme le jeton).
 'use strict';
@@ -26,7 +26,7 @@ function info() {
   try {
     return JSON.parse(fs.readFileSync(path.join(APP_DIR, 'lan-chat-api.json'), 'utf8'));
   } catch {
-    console.error('API de discussion désactivée ou DLSGM fermé : active-la dans Partage › Discussion (fichier attendu : ' + path.join(APP_DIR, 'lan-chat-api.json') + ').');
+    console.error('API de discussion désactivée ou DLSGM fermé : active le mode développeur puis Partage › Local Chat (fichier attendu : ' + path.join(APP_DIR, 'lan-chat-api.json') + ').');
     process.exit(2);
   }
 }

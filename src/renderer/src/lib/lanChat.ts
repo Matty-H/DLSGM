@@ -1,13 +1,15 @@
-import type { ChatEvent, ChatMessage, ChatStatus } from '../../../shared/ipc-types';
+import type { ChatEvent, ChatMessage, ChatPeer, ChatStatus } from '../../../shared/ipc-types';
 
 /** Discussion en réseau local (voir src/main/lan-chat.ts) : surcouches IPC et regroupement des messages, sans DOM. */
 
-export type { ChatEvent, ChatMessage, ChatStatus };
+export type { ChatEvent, ChatMessage, ChatPeer, ChatStatus };
 
 export const getChatStatus = () => window.electronAPI.getChatStatus();
 export const getChatMessages = () => window.electronAPI.getChatMessages();
 export const sendChatMessage = (text: string) => window.electronAPI.sendChatMessage(text);
-export const joinChat = (host: string, port: number, code: string) => window.electronAPI.joinChat(host, port, code);
+export const joinChat = (host: string, port: number) => window.electronAPI.joinChat(host, port);
+export const discoverChatPeers = () => window.electronAPI.discoverChatPeers();
+export const setChatEnabled = (enabled: boolean) => window.electronAPI.setChatEnabled(enabled);
 export const leaveChat = () => window.electronAPI.leaveChat();
 export const setChatApi = (enabled: boolean) => window.electronAPI.setChatApi(enabled);
 export const onChatEvent = (callback: (event: ChatEvent) => void) => window.electronAPI.onChatEvent(callback);

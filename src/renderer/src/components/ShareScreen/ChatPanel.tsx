@@ -1,31 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, MessageCircle, Monitor, Send } from 'lucide-react';
+import { LogOut, MessageCircle, Monitor, RefreshCw, Send } from 'lucide-react';
 import type { LanChatState } from '../../hooks/useLanChat';
-import type { LanShareState } from '../../hooks/useLanShare';
 import { isOwnMessage } from '../../lib/lanChat.js';
 import { parseLanAddress } from '../../lib/lanShare.js';
 import { t, uiLocale } from '../../lib/i18n.js';
 
 export interface ChatPanelProps {
   chat: LanChatState;
-  share: LanShareState;
+  /** Mode développeur (Paramètres) : montre l'accès d'une IA à la discussion. */
+  developerMode: boolean;
 }
 
 /**
- * Discussion entre les DLSGM du réseau local : le PC qui a ouvert la
- * réception est le salon (même code que pour les jeux), les autres le
- * rejoignent. Une session Claude Code peut y participer par l'API locale.
+ * Discussion entre les DLSGM du réseau local : chaque PC sert son salon et se
+ * fait découvrir tout seul ; on rejoint celui d'un autre PC d'un clic (sans
+ * code). Une session Claude Code peut y participer par l'API locale, réservée
+ * au mode développeur.
  */
-export default function ChatPanel({ chat, share }: ChatPanelProps) {
-  const { status, messages } = chat;
+export default function ChatPanel({ chat, developerMode }: ChatPanelProps) {
+  const { status, messages, peers } = chat;
   const role = status?.role ?? 'off';
   const [text, setText] = useState('');
   const [address, setAddress] = useState('');
-  const [code, setCode] = useState('');
   const listRef = useRef<HTMLUListElement>(null);
 
   const target = parseLanAddress(address);
-  const canJoin = !chat.busy && target !== null && /^\d{6}$/.test(code);
   const canSend = !chat.busy && text.trim() !== '' && (role === 'host' || (role === 'member' && status?.connected === true));
 
   // Les messages récents restent en vue.
@@ -42,67 +41,62 @@ export default function ChatPanel({ chat, share }: ChatPanelProps) {
   };
 
   return (
-    <section className="panel flex flex-col gap-4 p-5 lg:col-span-2">
+    <section className="panel flex flex-col gap-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[17px] font-bold">
             <MessageCircle size={18} strokeWidth={2.25} />
             {t('Discussion')}
-            {role === 'host' && status && status.members.length > 0 && (
-              <span className="tag">{t('{n} connecté(s)', { n: status.members.length })}</span>
-            )}
+            {role === 'host' && status && status.members.length > 0 && <span className="tag">{t('{n} connecté(s)', { n: status.members.length })}</span>}
           </div>
           <p className="mt-1 text-[13px] leading-relaxed text-text-muted">
-            {role === 'host'
-              ? t('Ce PC est le salon : les PC qui entrent le code de la réception ci-dessus peuvent discuter ici.')
-              : role === 'member'
-                ? t('Connecté au salon {peer}.', { peer: status?.peerLabel ?? '' })
-                : t("Ouvre la réception (à gauche) pour créer un salon, ou rejoins celui d'un autre PC. Les messages ne sont pas chiffrés : à n'utiliser que sur un réseau de confiance.")}
+            {role === 'member'
+              ? t('Connecté au salon {peer}.', { peer: status?.peerLabel ?? '' })
+              : role === 'host'
+                ? t("Ce PC est visible sur le réseau : les autres DLSGM le trouvent tout seuls. Choisis un PC ci-dessous pour rejoindre son salon, ou attends qu'on rejoigne le tien. Les messages ne sont pas chiffrés : à n'utiliser que sur un réseau de confiance.")
+                : t('Ce PC est invisible : personne ne peut le trouver. Rends-le visible pour discuter.')}
           </p>
         </div>
-        {role === 'member' && (
-          <button type="button" className="btn btn-ghost" onClick={chat.leave} disabled={chat.busy}>
-            <LogOut size={15} strokeWidth={2.25} />
-            {t('Quitter le salon')}
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {role === 'member' && (
+            <button type="button" className="btn btn-ghost" onClick={chat.leave} disabled={chat.busy}>
+              <LogOut size={15} strokeWidth={2.25} />
+              {t('Quitter le salon')}
+            </button>
+          )}
+          <label className="flex items-center gap-2 text-[13px] font-semibold">
+            {t('Visible sur le réseau')}
+            <input type="checkbox" className="toggle" checked={status?.enabled ?? true} disabled={chat.busy} onChange={e => chat.toggleEnabled(e.target.checked)} />
+          </label>
+        </div>
       </div>
 
-      {(chat.error || (role === 'member' && status?.error)) && <div className="text-[13px] text-danger">{chat.error ?? status?.error}</div>}
-      {role === 'off' && status?.error && <div className="text-[13px] text-danger">{status.error}</div>}
+      {(chat.error || status?.error) && <div className="text-[13px] text-danger">{chat.error ?? status?.error}</div>}
 
-      {role === 'off' && (
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="field min-w-[220px] flex-1">
-            <label htmlFor="chat-address">{t('PC du salon')}</label>
-            <div className="flex flex-wrap items-center gap-2">
-              {share.peers.map(peer => {
-                const value = `${peer.host}:${peer.port}`;
-                return (
-                  <button key={value} type="button" className={`tag cursor-pointer ${address === value ? 'tag-accent' : ''}`} onClick={() => setAddress(value)} title={value}>
-                    <Monitor size={13} strokeWidth={2.25} />
-                    {peer.name}
-                  </button>
-                );
-              })}
+      {role !== 'member' && (
+        <div className="field">
+          <label htmlFor="chat-address">{t('Salon d\'un autre PC')}</label>
+          <div className="flex flex-wrap items-center gap-2">
+            {peers.map(peer => (
+              <button key={`${peer.host}:${peer.port}`} type="button" className="tag cursor-pointer" onClick={() => chat.join(peer.host, peer.port)} disabled={chat.busy} title={`${peer.host}:${peer.port}`}>
+                <Monitor size={13} strokeWidth={2.25} />
+                {peer.name}
+              </button>
+            ))}
+            <button type="button" className="btn btn-ghost" onClick={chat.discover} disabled={chat.isDiscovering}>
+              <RefreshCw size={15} strokeWidth={2.25} className={chat.isDiscovering ? 'animate-spin' : ''} />
+              {peers.length === 0 ? t('Aucun PC trouvé') : t('Relancer')}
+            </button>
+          </div>
+          <details className="mt-2 text-[13px] text-text-muted">
+            <summary className="cursor-pointer">{t('Saisir une adresse à la main')}</summary>
+            <div className="mt-2 flex items-center gap-2">
+              <input id="chat-address" className="input" placeholder={t('Adresse (ex: 192.168.1.20:47834)')} value={address} onChange={e => setAddress(e.target.value)} />
+              <button type="button" className="btn btn-primary" disabled={chat.busy || target === null} onClick={() => target && chat.join(target.host, target.port)}>
+                {t('Rejoindre')}
+              </button>
             </div>
-            <input id="chat-address" className="input mt-2" placeholder={t('Adresse (ex: 192.168.1.20:47821)')} value={address} onChange={e => setAddress(e.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="chat-code">{t('Code du salon')}</label>
-            <input
-              id="chat-code"
-              className="input w-[160px] tracking-[0.2em] tabular-nums"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="000000"
-              value={code}
-              onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            />
-          </div>
-          <button type="button" className="btn btn-primary" disabled={!canJoin} onClick={() => target && chat.join(target.host, target.port, code)}>
-            {t('Rejoindre')}
-          </button>
+          </details>
         </div>
       )}
 
@@ -151,22 +145,24 @@ export default function ChatPanel({ chat, share }: ChatPanelProps) {
         </>
       )}
 
-      <div className="flex items-start justify-between gap-4 border-t border-divider pt-4">
-        <div>
-          <div className="text-[14px] font-semibold">{t('Ouvrir la discussion à une IA (Claude Code)')}</div>
-          <p className="mt-1 text-[12px] leading-relaxed text-text-muted">
-            {t("Active une API locale (127.0.0.1, ce PC seulement) : une session Claude Code lit et écrit ici avec un jeton écrit dans « lan-chat-api.json » du dossier de données de DLSGM. Son nom apparaît comme « Claude (nom du PC) ». Désactive-la quand tu n'en as plus besoin : le jeton est alors jeté.")}
-          </p>
+      {developerMode && (
+        <div className="flex items-start justify-between gap-4 border-t border-divider pt-4">
+          <div>
+            <div className="text-[14px] font-semibold">{t('Ouvrir la discussion à une IA (Claude Code)')}</div>
+            <p className="mt-1 text-[12px] leading-relaxed text-text-muted">
+              {t("Active une API locale (127.0.0.1, ce PC seulement) : une session Claude Code lit et écrit ici avec un jeton écrit dans « lan-chat-api.json » du dossier de données de DLSGM. Son nom apparaît comme « Claude (nom du PC) ». Désactive-la quand tu n'en as plus besoin : le jeton est alors jeté.")}
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            className="toggle flex-shrink-0"
+            aria-label={t('Ouvrir la discussion à une IA (Claude Code)')}
+            checked={status?.apiEnabled ?? false}
+            disabled={chat.busy}
+            onChange={e => chat.toggleApi(e.target.checked)}
+          />
         </div>
-        <input
-          type="checkbox"
-          className="toggle flex-shrink-0"
-          aria-label={t("Ouvrir la discussion à une IA (Claude Code)")}
-          checked={status?.apiEnabled ?? false}
-          disabled={chat.busy}
-          onChange={e => chat.toggleApi(e.target.checked)}
-        />
-      </div>
+      )}
     </section>
   );
 }

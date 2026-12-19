@@ -44,6 +44,8 @@ export interface AppSettings {
   screenshot: ScreenshotSettings;
   superPanic: SuperPanicSettings;
   checkUpdatesOnStartup: boolean;
+  /** Mode développeur : montre les réglages réservés aux développeurs (voir shared/ipc-types.ts). */
+  developerMode?: boolean;
   /** `system` ou le code d'une langue (lib/i18n.ts). */
   uiLanguage: string;
   /** Thème de couleur (src/shared/themes.ts) : id d'une palette, `random` ou `turbo`. */

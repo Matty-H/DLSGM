@@ -128,6 +128,8 @@ export interface AppSettings {
   superPanic: SuperPanicSettings;
   /** Chercher une nouvelle version au démarrage (Paramètres › Mises à jour). */
   checkUpdatesOnStartup: boolean;
+  /** Mode développeur (Paramètres › Mises à jour › en bas) : fait apparaître les réglages réservés aux développeurs (API IA de la discussion). */
+  developerMode?: boolean;
   /** Version de DLSGM refusée : la vérification au démarrage ne la propose plus (géré par main, jamais par le formulaire). */
   skippedUpdateVersion?: string | null;
   /**
@@ -1105,9 +1107,18 @@ export interface ChatMessage {
   text: string;
 }
 
+/** Salon d'un autre DLSGM trouvé sur le réseau local (découverte UDP de la discussion). */
+export interface ChatPeer {
+  name: string;
+  host: string;
+  port: number;
+}
+
 export interface ChatStatus {
-  /** `host` : ce PC a ouvert la réception, c'est le salon ; `member` : il a rejoint celui d'un autre ; `off` : rien. */
+  /** `host` : ce PC sert son salon ; `member` : il a rejoint celui d'un autre ; `off` : salon coupé. */
   role: 'off' | 'host' | 'member';
+  /** Ce PC est visible sur le réseau (interrupteur de l'onglet Discussion). */
+  enabled: boolean;
   /** Salon : toujours vrai ; membre : le flux du salon est ouvert. */
   connected: boolean;
   /** Membre : adresse du salon rejoint. */
@@ -1630,7 +1641,9 @@ export interface ElectronAPI {
   getChatStatus(): Promise<ChatStatus>;
   getChatMessages(): Promise<ChatMessage[]>;
   sendChatMessage(text: string): Promise<void>;
-  joinChat(host: string, port: number, code: string): Promise<ChatStatus>;
+  joinChat(host: string, port: number): Promise<ChatStatus>;
+  discoverChatPeers(): Promise<ChatPeer[]>;
+  setChatEnabled(enabled: boolean): Promise<ChatStatus>;
   leaveChat(): Promise<ChatStatus>;
   /** Active ou coupe l'API locale de l'IA ; le jeton est écrit dans `lan-chat-api.json` (dossier de données). */
   setChatApi(enabled: boolean): Promise<ChatStatus>;

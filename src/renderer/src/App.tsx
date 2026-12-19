@@ -97,7 +97,9 @@ export default function App() {
     : null;
 
   const [activeTab, setActiveTab] = useState<AppTab>('library');
-  const lanChat = useLanChat(activeTab === 'share');
+  // Sous-onglet de l'écran Partage ; la discussion compte ses messages « non lus » tant qu'il n'est pas à l'écran.
+  const [shareTab, setShareTab] = useState<'games' | 'chat'>('games');
+  const lanChat = useLanChat(activeTab === 'share' && shareTab === 'chat');
   // Onglet d'où la page de jeu a été ouverte (accueil, statistiques) : on
   // y revient en la fermant, au lieu de tomber sur la grille.
   const [returnTab, setReturnTab] = useState<AppTab | null>(null);
@@ -729,6 +731,9 @@ export default function App() {
         <ShareScreen
           share={lanShare}
           chat={lanChat}
+          tab={shareTab}
+          onTabChange={setShareTab}
+          developerMode={settings.developerMode === true}
           games={shareableGames}
           port={settings.lanSharePort}
           onPortChange={lanSharePort => saveSettings({ ...settings, lanSharePort })}

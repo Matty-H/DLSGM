@@ -12,6 +12,7 @@ import LibraryMove from '../LibraryMove/LibraryMove';
 import LibraryHealth from '../LibraryHealth/LibraryHealth';
 import { resolveVpnMode, type VpnMode } from '../../../../shared/vpn';
 import { addExtraFolder } from '../../lib/libraryFolders.js';
+import { setChatApi } from '../../lib/lanChat.js';
 import { DEFAULT_SUPER_PANIC_SETTINGS } from '../../lib/superPanic.js';
 import type { GenreNames, GenreTranslations } from '../../lib/genreNames.js';
 import { getSandboxieStatus, type SandboxieStatus } from '../../lib/gameTools.js';
@@ -524,6 +525,7 @@ export default function SettingsScreen({
   const [autoImportIds, setAutoImportIds] = useState(settings.autoImportSortedIds === true);
   const [superPanic, setSuperPanic] = useState(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS);
   const [checkUpdatesOnStartup, setCheckUpdatesOnStartup] = useState(settings.checkUpdatesOnStartup !== false);
+  const [developerMode, setDeveloperMode] = useState(settings.developerMode === true);
   const [workspaceFolder, setWorkspaceFolder] = useState(settings.workspaceFolder ?? '');
   const [extraFolders, setExtraFolders] = useState<string[]>(settings.extraLibraryFolders ?? []);
   const [extraFolderError, setExtraFolderError] = useState<string | null>(null);
@@ -576,6 +578,7 @@ export default function SettingsScreen({
     setAutoImportIds(settings.autoImportSortedIds === true);
     setSuperPanic(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS);
     setCheckUpdatesOnStartup(settings.checkUpdatesOnStartup !== false);
+    setDeveloperMode(settings.developerMode === true);
     setWorkspaceFolder(settings.workspaceFolder ?? '');
     setExtraFolders(settings.extraLibraryFolders ?? []);
   }, [settings]);
@@ -668,6 +671,7 @@ export default function SettingsScreen({
     autoImportIds !== (settings.autoImportSortedIds === true) ||
     JSON.stringify(superPanic) !== JSON.stringify(settings.superPanic ?? DEFAULT_SUPER_PANIC_SETTINGS) ||
     checkUpdatesOnStartup !== (settings.checkUpdatesOnStartup !== false) ||
+    developerMode !== (settings.developerMode === true) ||
     workspaceFolder !== (settings.workspaceFolder ?? '') ||
     JSON.stringify(extraFolders) !== JSON.stringify(settings.extraLibraryFolders ?? []) ||
     JSON.stringify(collections) !== JSON.stringify(settings.collections ?? []) ||
@@ -696,6 +700,8 @@ export default function SettingsScreen({
 
   const handleSave = () => {
     if (!proxyValid || !collectionsValid) return;
+    // Quitter le mode développeur coupe aussi ce qu'il a ouvert (l'API IA de la discussion) : plus rien de caché ne reste actif.
+    if (settings.developerMode === true && !developerMode) setChatApi(false).catch(() => undefined);
     onSave({
       ...settings,
       destinationFolder,
@@ -730,6 +736,7 @@ export default function SettingsScreen({
       autoImportSortedIds: autoImportIds,
       superPanic,
       checkUpdatesOnStartup,
+      developerMode,
       workspaceFolder,
       extraLibraryFolders: extraFolders
     });
@@ -1436,6 +1443,18 @@ export default function SettingsScreen({
               <ExternalLink size={15} />
               {t('Ouvrir sur GitHub')}
             </button>
+          </SettingRow>
+          <SettingRow
+            label={t('Mode développeur')}
+            description={t("Fait apparaître des réglages réservés aux développeurs, par exemple l'accès d'une IA (Claude Code) à la discussion du réseau local. En le désactivant, ces réglages sont coupés.")}
+          >
+            <input
+              type="checkbox"
+              className="toggle"
+              aria-label={t('Mode développeur')}
+              checked={developerMode}
+              onChange={e => setDeveloperMode(e.target.checked)}
+            />
           </SettingRow>
           </>
         )}

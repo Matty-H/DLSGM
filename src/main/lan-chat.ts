@@ -1,24 +1,33 @@
 import * as crypto from 'crypto';
+import * as dgram from 'dgram';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { tm } from './i18n';
-import type { ChatEvent, ChatMessage, ChatStatus } from '../shared/ipc-types';
+import { broadcastAddresses, localIPv4Addresses } from './lan-share';
+import type { ChatEvent, ChatMessage, ChatPeer, ChatStatus } from '../shared/ipc-types';
 
 /**
- * Discussion en réseau local. Le PC dont la réception est ouverte (voir
- * lan-share.ts) est le salon : les autres s'y connectent avec le même code à
- * 6 chiffres, reçoivent les messages par un flux SSE (HTTP, sans dépendance)
- * et en envoient par POST. Le salon numérote les messages (`n`), seule source
- * de vérité : un membre ne montre un message que lorsque le salon le lui
- * renvoie.
+ * Discussion en réseau local. Chaque DLSGM ouvert sert son propre salon (HTTP
+ * sur `CHAT_PORT`, sans code, indépendant de la réception de jeux) et répond à
+ * la découverte UDP : les autres PC le trouvent tout seuls et s'y connectent
+ * d'un clic. Les membres reçoivent les messages par un flux SSE (HTTP, sans
+ * dépendance) et en envoient par POST. Le salon numérote les messages (`n`),
+ * seule source de vérité : un membre ne montre un message que lorsque le salon
+ * le lui renvoie. Rien n'est chiffré ni authentifié : réseau de confiance
+ * seulement, et le salon se coupe d'un interrupteur.
  *
- * Une API locale facultative (127.0.0.1, jeton) laisse une session Claude
- * Code lire et écrire dans la discussion, à la place du relais du skill
- * lan-peer.
+ * Une API locale facultative (127.0.0.1, jeton, mode développeur) laisse une
+ * session Claude Code lire et écrire dans la discussion, à la place du relais
+ * du skill lan-peer.
  */
 
-export const CHAT_API_PORT = 47823;
+// Hors de 47823–47832, la plage que le pont de l'extension Chrome (browser-extension.ts) prend en premier libre.
+export const CHAT_API_PORT = 47833;
+export const CHAT_PORT = 47834;
+export const CHAT_DISCOVERY_PORT = 47835;
+const CHAT_DISCOVERY_MAGIC = 'DLSGM_CHAT_DISCOVER_1';
+const DISCOVERY_WINDOW_MS = 1000;
 export const MAX_TEXT = 4000;
 const MAX_NAME = 40;
 const MAX_HISTORY = 500;
@@ -106,16 +115,16 @@ export interface LanChatDeps {
   /** Fichier lu par les scripts de l'IA : port et jeton de l'API locale (présent seulement quand elle est activée). */
   apiInfoFile: string;
   deviceName: () => string;
-  /** La réception réseau est ouverte : ce PC est le salon. */
-  hostOpen: () => boolean;
   emit: (event: ChatEvent) => void;
   apiPort?: number;
+  /** Ports du salon et de sa découverte (tests : ports libres). */
+  chatPort?: number;
+  discoveryPort?: number;
 }
 
 interface Client {
   host: string;
   port: number;
-  code: string;
   label: string;
   req: http.ClientRequest | null;
   timer: NodeJS.Timeout | null;
@@ -137,9 +146,18 @@ export class LanChat {
   private waiters = new Set<() => void>();
   private saveTimer: NodeJS.Timeout | null = null;
   private apiPort: number;
+  private chatPort: number;
+  private discoveryPort: number;
+  /** Ce PC sert son salon et répond à la découverte (par défaut oui ; interrupteur de l'onglet). */
+  private enabled = true;
+  private server: http.Server | null = null;
+  private responder: dgram.Socket | null = null;
+  private serverError: string | undefined;
 
   constructor(private deps: LanChatDeps) {
     this.apiPort = deps.apiPort ?? CHAT_API_PORT;
+    this.chatPort = deps.chatPort ?? CHAT_PORT;
+    this.discoveryPort = deps.discoveryPort ?? CHAT_DISCOVERY_PORT;
     this.load();
   }
 
@@ -149,7 +167,8 @@ export class LanChat {
 
   private load(): void {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.deps.dataFile, 'utf8')) as { nextN?: number; log?: unknown[]; api?: { enabled?: boolean; token?: string } };
+      const raw = JSON.parse(fs.readFileSync(this.deps.dataFile, 'utf8')) as { nextN?: number; log?: unknown[]; enabled?: boolean; api?: { enabled?: boolean; token?: string } };
+      this.enabled = raw.enabled !== false;
       this.hostLog = (raw.log ?? []).filter(isMessage).slice(-MAX_HISTORY);
       const last = this.hostLog.length ? this.hostLog[this.hostLog.length - 1].n : 0;
       this.nextN = Math.max(Number.isInteger(raw.nextN) ? (raw.nextN as number) : 1, last + 1);
@@ -172,7 +191,7 @@ export class LanChat {
     try {
       fs.mkdirSync(path.dirname(this.deps.dataFile), { recursive: true });
       const tmp = this.deps.dataFile + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ nextN: this.nextN, log: this.hostLog, api: this.api }));
+      fs.writeFileSync(tmp, JSON.stringify({ nextN: this.nextN, log: this.hostLog, enabled: this.enabled, api: this.api }));
       fs.renameSync(tmp, this.deps.dataFile);
     } catch (error) {
       console.warn('Historique de la discussion LAN non écrit:', (error as Error).message);
@@ -181,7 +200,7 @@ export class LanChat {
 
   private role(): ChatStatus['role'] {
     if (this.client) return 'member';
-    return this.deps.hostOpen() ? 'host' : 'off';
+    return this.server ? 'host' : 'off';
   }
 
   private log(): ChatMessage[] {
@@ -198,7 +217,8 @@ export class LanChat {
       deviceName: this.deps.deviceName(),
       apiEnabled: this.api.enabled,
       apiPort: this.apiPort,
-      ...(this.error ? { error: this.error } : {})
+      enabled: this.enabled,
+      ...(this.error || this.serverError ? { error: this.error ?? this.serverError } : {})
     };
   }
 
@@ -235,19 +255,119 @@ export class LanChat {
     return message;
   }
 
-  /** Le salon se ferme : les membres sont déconnectés. */
-  onHostStopped(): void {
-    for (const res of [...this.subscribers.keys()]) res.end();
-    this.subscribers.clear();
+  /** Ouvre le salon de ce PC (si l'interrupteur est sur « visible ») : serveur HTTP + réponse à la découverte. */
+  async start(): Promise<void> {
+    if (!this.enabled || this.server) return;
+    this.serverError = undefined;
+    const server = http.createServer((req, res) => {
+      this.handleRequest(req, res, new URL(req.url ?? '/', 'http://localhost')).catch(() => {
+        if (!res.headersSent) json(res, 500, { error: tm('Erreur interne du receveur.') });
+      });
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', (error: NodeJS.ErrnoException) => reject(new Error(error.code === 'EADDRINUSE' ? tm('Le port {port} est déjà utilisé.', { port: this.chatPort }) : error.message)));
+        server.listen(this.chatPort, '0.0.0.0', () => resolve());
+      });
+    } catch (error) {
+      this.serverError = (error as Error).message;
+      this.refreshStatus();
+      return;
+    }
+    server.on('error', error => console.warn('Salon de discussion LAN:', error.message));
+    this.server = server;
+    this.startResponder();
     this.refreshStatus();
   }
 
-  /**
-   * Routes `/dlsgm/chat/*` de la réception (le code a déjà été vérifié).
-   * Renvoie faux si la route n'est pas de la discussion.
-   */
-  async handleRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
-    if (!url.pathname.startsWith('/dlsgm/chat/')) return false;
+  /** Ferme le salon : les membres sont déconnectés et ce PC n'est plus découvrable. */
+  async stop(): Promise<void> {
+    const server = this.server;
+    this.server = null;
+    this.responder?.close();
+    this.responder = null;
+    for (const res of [...this.subscribers.keys()]) res.end();
+    this.subscribers.clear();
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    this.refreshStatus();
+  }
+
+  async setEnabled(enabled: boolean): Promise<ChatStatus> {
+    this.enabled = enabled;
+    if (enabled) await this.start();
+    else {
+      this.serverError = undefined;
+      await this.stop();
+    }
+    this.saveNow();
+    return this.status();
+  }
+
+  private startResponder(): void {
+    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    socket.on('message', (message, remote) => {
+      if (message.toString('utf8') !== CHAT_DISCOVERY_MAGIC || !this.server) return;
+      socket.send(JSON.stringify({ app: 'DLSGM-CHAT', name: this.deps.deviceName(), port: this.chatPort }), remote.port, remote.address);
+    });
+    // Sans découverte, la saisie manuelle de l'adresse reste possible.
+    socket.on('error', error => {
+      console.warn('Découverte de la discussion LAN indisponible:', error.message);
+      socket.close();
+      if (this.responder === socket) this.responder = null;
+    });
+    socket.bind(this.discoveryPort);
+    this.responder = socket;
+  }
+
+  /** Cherche les salons des autres DLSGM du réseau (broadcast UDP). */
+  discoverPeers(): Promise<ChatPeer[]> {
+    return new Promise(resolve => {
+      const own = new Set(localIPv4Addresses(true));
+      const peers = new Map<string, ChatPeer>();
+      const socket = dgram.createSocket('udp4');
+      const finish = () => {
+        try {
+          socket.close();
+        } catch {
+          // déjà fermée
+        }
+        resolve([...peers.values()]);
+      };
+      socket.on('message', (message, remote) => {
+        try {
+          const reply = JSON.parse(message.toString('utf8')) as Record<string, unknown>;
+          if (reply.app !== 'DLSGM-CHAT' || typeof reply.port !== 'number' || own.has(remote.address)) return;
+          const name = typeof reply.name === 'string' ? sanitizeName(reply.name, remote.address) : remote.address;
+          peers.set(`${remote.address}:${reply.port}`, { name, host: remote.address, port: reply.port });
+        } catch {
+          // réponse étrangère : ignorée
+        }
+      });
+      socket.on('error', error => {
+        console.warn('Découverte de la discussion LAN:', error.message);
+        finish();
+      });
+      socket.bind(0, () => {
+        socket.setBroadcast(true);
+        for (const address of broadcastAddresses()) {
+          socket.send(CHAT_DISCOVERY_MAGIC, this.discoveryPort, address, error => {
+            if (error) console.warn(`Broadcast vers ${address}:`, error.message);
+          });
+        }
+        setTimeout(finish, DISCOVERY_WINDOW_MS);
+      });
+    });
+  }
+
+  /** Routes `/dlsgm/chat/*` du salon de ce PC. */
+  private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
+    if (!url.pathname.startsWith('/dlsgm/chat/')) {
+      json(res, 404, { error: tm('Route inconnue.') });
+      return true;
+    }
     const name = sanitizeName(safeDecode(req.headers['x-dlsgm-name']), 'PC');
 
     if (req.method === 'GET' && url.pathname === '/dlsgm/chat/stream') {
@@ -294,14 +414,13 @@ export class LanChat {
   // Membre (ce PC rejoint le salon d'un autre)
   // ---------------------------------------------------------------------
 
-  join(host: string, port: number, code: string): ChatStatus {
-    if (this.deps.hostOpen()) throw new Error(tm("Ferme d'abord ta réception réseau : ce PC est déjà un salon."));
-    if (!/^\d{6}$/.test(code) || !host || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(tm('Adresse ou code invalide.'));
+  join(host: string, port: number): ChatStatus {
+    if (typeof host !== 'string' || !/^[a-zA-Z0-9.\-]{1,253}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(tm('Adresse invalide.'));
     this.stopClient();
     this.error = undefined;
     this.memberLog = [];
     this.epoch = crypto.randomUUID();
-    this.client = { host, port, code, label: `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false };
+    this.client = { host, port, label: `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false };
     this.deps.emit({ type: 'reset' });
     this.connect(this.client);
     this.refreshStatus();
@@ -336,13 +455,12 @@ export class LanChat {
         port: client.port,
         path: `/dlsgm/chat/stream?since=${client.lastN}`,
         method: 'GET',
-        headers: { 'x-dlsgm-code': client.code, 'x-dlsgm-name': encodeURIComponent(this.deps.deviceName()), accept: 'text/event-stream' }
+        headers: { 'x-dlsgm-name': encodeURIComponent(this.deps.deviceName()), accept: 'text/event-stream' }
       },
       res => {
         if (res.statusCode !== 200) {
           res.resume();
-          const refused = res.statusCode === 401;
-          this.fail(client, refused ? tm('Code incorrect.') : tm('Le salon a refusé la connexion.'), !refused);
+          this.fail(client, tm('Le salon a refusé la connexion.'), true);
           return;
         }
         this.connected = true;
@@ -394,7 +512,7 @@ export class LanChat {
           port: client.port,
           path: '/dlsgm/chat/message',
           method: 'POST',
-          headers: { 'x-dlsgm-code': client.code, 'x-dlsgm-name': encodeURIComponent(from), 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) },
+          headers: { 'x-dlsgm-name': encodeURIComponent(from), 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) },
           timeout: 10_000
         },
         res => {
@@ -421,7 +539,7 @@ export class LanChat {
       await this.postToHost(this.client, text, name);
       return;
     }
-    if (!this.deps.hostOpen()) throw new Error(tm('Ouvre la réception réseau ou rejoins le salon d\'un autre PC pour discuter.'));
+    if (!this.server) throw new Error(tm('Rends ce PC visible sur le réseau ou rejoins le salon d\'un autre PC pour discuter.'));
     this.hostAppend(name, text);
   }
 
@@ -461,8 +579,18 @@ export class LanChat {
     }
   }
 
-  private async startApi(): Promise<void> {
-    if (this.apiServer) return;
+  /** Une seule ouverture à la fois : deux demandes simultanées (reprise au lancement + clic) partagent la même. */
+  private apiStarting: Promise<void> | null = null;
+
+  private startApi(): Promise<void> {
+    if (this.apiServer) return Promise.resolve();
+    this.apiStarting ??= this.openApiServer().finally(() => {
+      this.apiStarting = null;
+    });
+    return this.apiStarting;
+  }
+
+  private async openApiServer(): Promise<void> {
     const server = http.createServer((req, res) => {
       this.handleApi(req, res).catch(() => json(res, 500, { error: 'internal' }));
     });
@@ -537,7 +665,7 @@ export class LanChat {
 
   async shutdown(): Promise<void> {
     this.stopClient();
-    this.onHostStopped();
+    await this.stop();
     await this.stopApi();
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;

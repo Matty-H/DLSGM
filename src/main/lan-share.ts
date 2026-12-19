@@ -86,12 +86,6 @@ export interface LanShareDeps {
   insertCacheEntry(gameId: string, entry: GameMetadata): Promise<boolean>;
   emitProgress(progress: LanTransferProgress): void;
   emitReceiverStatus(status: LanReceiverStatus): void;
-  /** Discussion LAN : routes `/dlsgm/chat/*` (après vérification du code) et ouverture/fermeture du salon. */
-  chat?: {
-    handleRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean>;
-    onHostStopped(): void;
-    onHostStarted(): void;
-  };
 }
 
 /** Vrai si `child` est `parent` lui-même ou un chemin situé dessous. */
@@ -115,7 +109,7 @@ export function safeSegments(value: unknown): string[] | null {
   return segments;
 }
 
-function localIPv4Addresses(includeInternal = false): string[] {
+export function localIPv4Addresses(includeInternal = false): string[] {
   return Object.values(os.networkInterfaces())
     .flat()
     .filter((i): i is os.NetworkInterfaceInfo => !!i && i.family === 'IPv4' && (includeInternal || !i.internal))
@@ -123,7 +117,7 @@ function localIPv4Addresses(includeInternal = false): string[] {
 }
 
 /** Adresses de broadcast de chaque interface (adresse | ~masque) + broadcast global. */
-function broadcastAddresses(): string[] {
+export function broadcastAddresses(): string[] {
   const result = new Set<string>(['255.255.255.255']);
   for (const iface of Object.values(os.networkInterfaces()).flat()) {
     if (!iface || iface.family !== 'IPv4' || iface.internal) continue;
@@ -349,7 +343,6 @@ export class LanShare {
     this.authFailures = 0;
     this.stoppedReason = undefined;
     this.startDiscoveryResponder();
-    this.deps.chat?.onHostStarted();
     this.idleTimer = setInterval(() => this.cancelIdleTransfers(), 30_000);
     return this.status();
   }
@@ -363,7 +356,6 @@ export class LanShare {
     this.idleTimer = null;
     this.discovery?.close();
     this.discovery = null;
-    this.deps.chat?.onHostStopped();
 
     await Promise.all([...this.transfers.values()].map(t => this.cancelTransfer(t, tm('Réception fermée.'))));
     if (server) {
@@ -416,7 +408,6 @@ export class LanShare {
       sendJson(res, 200, { app: 'DLSGM', protocol: PROTOCOL_VERSION, name: os.hostname() });
       return;
     }
-    if (this.deps.chat && await this.deps.chat.handleRequest(req, res, url)) return;
     if (req.method === 'POST' && url.pathname === '/dlsgm/offer') {
       sendJson(res, 200, await this.handleOffer(req));
       return;

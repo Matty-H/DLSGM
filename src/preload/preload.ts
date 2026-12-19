@@ -179,7 +179,9 @@ const electronAPI: ElectronAPI = {
   getChatStatus: () => ipcRenderer.invoke('get-chat-status'),
   getChatMessages: () => ipcRenderer.invoke('get-chat-messages'),
   sendChatMessage: (text) => ipcRenderer.invoke('send-chat-message', text),
-  joinChat: (host, port, code) => ipcRenderer.invoke('join-chat', host, port, code),
+  joinChat: (host, port) => ipcRenderer.invoke('join-chat', host, port),
+  discoverChatPeers: () => ipcRenderer.invoke('discover-chat-peers'),
+  setChatEnabled: (enabled) => ipcRenderer.invoke('set-chat-enabled', enabled),
   leaveChat: () => ipcRenderer.invoke('leave-chat'),
   setChatApi: (enabled) => ipcRenderer.invoke('set-chat-api', enabled),
 

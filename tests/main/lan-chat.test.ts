@@ -1,3 +1,4 @@
+import dgram from 'dgram';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -6,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: { getPath: () => '' } }));
 
 import { LanChat, parseSse, sanitizeName, sanitizeText } from '../../src/main/lan-chat';
-import { LanShare } from '../../src/main/lan-share';
 import type { ChatEvent } from '../../src/shared/ipc-types';
 import { makeTempDir, removeTempDir } from '../helpers';
 
@@ -29,24 +29,24 @@ describe('sanitize et SSE', () => {
 });
 
 let dir: string;
-let open: { host: boolean };
-let hostEvents: ChatEvent[];
-let memberEvents: ChatEvent[];
 let host: LanChat;
 let member: LanChat;
-let share: LanShare;
-let port: number;
-let code: string;
+let chatPort: number;
+let discoveryPort: number;
+const instances: LanChat[] = [];
 
-function make(name: string, sub: string, hostOpen: () => boolean, events: ChatEvent[], apiPort: number) {
-  return new LanChat({
+const randomPort = () => 20000 + Math.floor(Math.random() * 20000);
+
+function make(name: string, sub: string, ports: { apiPort: number; chatPort?: number; discoveryPort?: number }, events: ChatEvent[] = []) {
+  const chat = new LanChat({
     dataFile: path.join(dir, sub, 'lan-chat.json'),
     apiInfoFile: path.join(dir, sub, 'lan-chat-api.json'),
     deviceName: () => name,
-    hostOpen,
     emit: e => events.push(e),
-    apiPort
+    ...ports
   });
+  instances.push(chat);
+  return chat;
 }
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {
@@ -59,44 +59,29 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
 
 beforeEach(async () => {
   dir = makeTempDir();
-  open = { host: false };
-  hostEvents = [];
-  memberEvents = [];
-  host = make('PC-A', 'a', () => open.host, hostEvents, 47931);
-  member = make('PC-B', 'b', () => false, memberEvents, 47932);
-  share = new LanShare({
-    getDestinationFolder: async () => dir,
-    getImgCacheDir: () => dir,
-    getCacheEntry: async () => undefined,
-    insertCacheEntry: async () => true,
-    emitProgress: () => undefined,
-    emitReceiverStatus: () => undefined,
-    chat: {
-      handleRequest: (req, res, url) => host.handleRequest(req, res, url),
-      onHostStarted: () => { open.host = true; host.refreshStatus(); },
-      onHostStopped: () => { open.host = false; host.onHostStopped(); }
-    }
-  });
-  port = 20000 + Math.floor(Math.random() * 20000);
-  const status = await share.startReceiver(port);
-  code = status.code!;
+  chatPort = randomPort();
+  discoveryPort = randomPort();
+  // Le membre sert aussi son salon (sur d'autres ports) : tout DLSGM le fait.
+  host = make('PC-A', 'a', { apiPort: 47931, chatPort, discoveryPort });
+  member = make('PC-B', 'b', { apiPort: 47932, chatPort: randomPort(), discoveryPort: randomPort() });
+  await host.start();
+  await member.start();
 });
 
 afterEach(async () => {
-  await member.shutdown();
-  await host.shutdown();
-  await share.stopReceiver();
+  await Promise.all(instances.splice(0).map(chat => chat.shutdown()));
   removeTempDir(dir);
 });
 
 describe('discussion entre deux instances', () => {
-  it('un membre reçoit les messages du salon, et le salon ceux du membre', async () => {
+  it('un membre reçoit les messages du salon, sans code, et le salon ceux du membre', async () => {
     await host.send('bonjour du salon');
-    member.join('127.0.0.1', port, code);
+    member.join('127.0.0.1', chatPort);
     await until(() => member.status().connected);
     // L'historique d'avant la connexion est rejoué.
     await until(() => member.messages().length === 1);
     expect(member.messages()[0]).toMatchObject({ n: 1, from: 'PC-A', text: 'bonjour du salon' });
+    expect(member.status().role).toBe('member');
 
     await member.send('salut');
     await until(() => host.messages().length === 2);
@@ -107,65 +92,79 @@ describe('discussion entre deux instances', () => {
     expect(host.status().members).toEqual(['PC-B']);
   });
 
-  it('refuse un mauvais code sans réessayer', async () => {
-    member.join('127.0.0.1', port, code === '000000' ? '111111' : '000000');
-    await until(() => member.status().error === 'Code incorrect.');
-    expect(member.status().connected).toBe(false);
-    expect(member.status().role).toBe('off');
-  });
-
-  it("quand le salon se rouvre avec un nouveau code, le membre s'arrête au lieu de boucler", async () => {
-    member.join('127.0.0.1', port, code);
+  it('un salon fermé par son interrupteur déconnecte ses membres et ne reçoit plus personne', async () => {
+    member.join('127.0.0.1', chatPort);
     await until(() => member.status().connected);
-    await host.send('un');
-    await until(() => member.messages().length === 1);
-    await share.stopReceiver();
+    await host.setEnabled(false);
+    expect(host.status()).toMatchObject({ role: 'off', enabled: false });
     await until(() => !member.status().connected);
-    // Rouverte sur le même port : nouveau code.
-    code = (await share.startReceiver(port)).code!;
-    await host.send('deux');
-    // Le membre garde l'ancien code : refusé, il s'arrête proprement au lieu de boucler.
-    await until(() => member.status().role === 'off', 8000);
-    expect(member.status().error).toBeDefined();
+    await expect(host.send('seul')).rejects.toThrow();
+    // Il reste fermé au lancement suivant.
+    const again = make('PC-A', 'a', { apiPort: 47933, chatPort, discoveryPort });
+    await again.start();
+    expect(again.status()).toMatchObject({ role: 'off', enabled: false });
+    await again.setEnabled(true);
+    expect(again.status().role).toBe('host');
   });
 
   it('un membre ne peut pas se faire passer pour un autre PC par le corps du message', async () => {
-    member.join('127.0.0.1', port, code);
+    member.join('127.0.0.1', chatPort);
     await until(() => member.status().connected);
     const body = JSON.stringify({ text: 'x', from: 'PC-A' });
     await new Promise<void>(resolve => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/dlsgm/chat/message', method: 'POST', headers: { 'x-dlsgm-code': code, 'x-dlsgm-name': 'Marc', 'content-length': Buffer.byteLength(body) } }, res => { res.resume(); res.on('end', () => resolve()); });
+      const req = http.request({ host: '127.0.0.1', port: chatPort, path: '/dlsgm/chat/message', method: 'POST', headers: { 'x-dlsgm-name': 'Marc', 'content-length': Buffer.byteLength(body) } }, res => { res.resume(); res.on('end', () => resolve()); });
       req.end(body);
     });
     expect(host.messages()[0].from).toBe('Marc');
   });
 
-  it("n'envoie rien quand rien n'est ouvert", async () => {
-    await share.stopReceiver();
-    await expect(host.send('seul')).rejects.toThrow();
-  });
-
-  it("ne rejoint pas un salon quand ce PC en est un", () => {
-    expect(() => make('PC-C', 'c', () => true, [], 47933).join('127.0.0.1', port, code)).toThrow();
+  it("rejoindre un autre salon quitte le sien, et une adresse absurde est refusée", () => {
+    expect(() => member.join('pas une adresse', chatPort)).toThrow();
+    expect(() => member.join('127.0.0.1', 0)).toThrow();
   });
 
   it("conserve l'historique du salon d'un lancement à l'autre", async () => {
     await host.send('à garder');
     await host.shutdown();
-    const again = make('PC-A', 'a', () => true, [], 47931);
+    const again = make('PC-A', 'a', { apiPort: 47931, chatPort, discoveryPort });
     expect(again.messages()).toMatchObject([{ n: 1, text: 'à garder' }]);
+    await again.start();
     await again.send('suite');
     expect(again.messages()[1].n).toBe(2);
-    await again.shutdown();
+  });
+
+  it('répond à la découverte UDP avec son nom et son port, et ignore le reste', async () => {
+    const ask = (payload: string) =>
+      new Promise<string | null>(resolve => {
+        const socket = dgram.createSocket('udp4');
+        const done = (value: string | null) => {
+          clearTimeout(timer);
+          socket.close();
+          resolve(value);
+        };
+        const timer = setTimeout(() => done(null), 500);
+        socket.on('message', message => done(message.toString('utf8')));
+        socket.send(payload, discoveryPort, '127.0.0.1');
+      });
+    const reply = await ask('DLSGM_CHAT_DISCOVER_1');
+    expect(JSON.parse(reply!)).toEqual({ app: 'DLSGM-CHAT', name: 'PC-A', port: chatPort });
+    expect(await ask('autre chose')).toBeNull();
+    // Invisible : plus de réponse.
+    await host.setEnabled(false);
+    expect(await ask('DLSGM_CHAT_DISCOVER_1')).toBeNull();
+  });
+
+  it("ne se trouve pas lui-même en cherchant d'autres PC", async () => {
+    expect(await host.discoverPeers()).toEqual([]);
   });
 });
 
-describe('API locale pour l\'IA', () => {
+describe("API locale pour l'IA", () => {
   function api(method: string, route: string, token: string | null, body?: unknown): Promise<{ status: number; body: any }> {
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
       const req = http.request(
-        { host: '127.0.0.1', port: 47931, path: route, method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(payload ? { 'content-length': payload.length } : {}) } },
+        { agent: false, host: '127.0.0.1', port: 47931, path: route, method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(payload ? { 'content-length': payload.length } : {}) } },
         res => {
           const chunks: Buffer[] = [];
           res.on('data', c => chunks.push(c));
@@ -195,11 +194,11 @@ describe('API locale pour l\'IA', () => {
     expect((await waiting).body.messages).toMatchObject([{ n: 2, text: 'réponse' }]);
   });
 
-  it('refuse les requêtes venues d\'une page web et se coupe avec le jeton', async () => {
+  it("refuse les requêtes venues d'une page web et se coupe avec le jeton", async () => {
     await host.setApiEnabled(true);
     const { token } = JSON.parse(fs.readFileSync(path.join(dir, 'a', 'lan-chat-api.json'), 'utf8')) as { token: string };
     const status = await new Promise<number>(resolve => {
-      http.get({ host: '127.0.0.1', port: 47931, path: '/messages', headers: { authorization: `Bearer ${token}`, origin: 'https://evil.example' } }, res => { res.resume(); resolve(res.statusCode ?? 0); });
+      http.get({ agent: false, host: '127.0.0.1', port: 47931, path: '/messages', headers: { authorization: `Bearer ${token}`, origin: 'https://evil.example' } }, res => { res.resume(); resolve(res.statusCode ?? 0); });
     });
     expect(status).toBe(403);
 

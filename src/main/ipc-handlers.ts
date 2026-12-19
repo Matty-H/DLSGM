@@ -2029,7 +2029,6 @@ export function setupIpcHandlers(
     dataFile: path.join(app.getPath('userData'), 'lan-chat.json'),
     apiInfoFile: path.join(app.getPath('userData'), 'lan-chat-api.json'),
     deviceName,
-    hostOpen: () => lanShare?.status().running ?? false,
     emit: event => {
       const window = getWindow();
       window?.webContents.send('lan-chat-event', event);
@@ -2041,16 +2040,18 @@ export function setupIpcHandlers(
     }
   });
   lanChat = chat;
+  chat.start().catch(() => undefined);
   chat.resumeApi().catch(() => undefined);
   handle('get-chat-status', () => chat.status());
   handle('get-chat-messages', () => chat.messages());
   handle('send-chat-message', (event: IpcMainInvokeEvent, text: string) => chat.send(text));
-  handle('join-chat', (event: IpcMainInvokeEvent, host: string, port: number, code: string) => chat.join(host, port, code));
+  handle('join-chat', (event: IpcMainInvokeEvent, host: string, port: number) => chat.join(host, port));
+  handle('discover-chat-peers', () => chat.discoverPeers());
+  handle('set-chat-enabled', (event: IpcMainInvokeEvent, enabled: boolean) => chat.setEnabled(enabled === true));
   handle('leave-chat', () => chat.leave());
   handle('set-chat-api', (event: IpcMainInvokeEvent, enabled: boolean) => chat.setApiEnabled(enabled === true));
 
   const share = new LanShare({
-    chat: { handleRequest: (req, res, url) => chat.handleRequest(req, res, url), onHostStarted: () => chat.refreshStatus(), onHostStopped: () => chat.onHostStopped() },
     getDestinationFolder: async () => (await getSettings()).destinationFolder,
     gameExists: isGameInLibrary,
     getImgCacheDir,

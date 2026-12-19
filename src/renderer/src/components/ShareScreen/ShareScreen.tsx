@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PLACEHOLDER_IMAGE } from '../../lib/constants.js';
-import { Download, Monitor, RefreshCw, Search, Send, Upload, X } from 'lucide-react';
+import { Download, MessageCircle, Monitor, RefreshCw, Search, Send, Upload, X } from 'lucide-react';
 import type { LanShareState } from '../../hooks/useLanShare';
 import type { LanChatState } from '../../hooks/useLanChat';
 import ChatPanel from './ChatPanel';
@@ -11,6 +11,11 @@ import { msg, t, tr } from '../../lib/i18n.js';
 export interface ShareScreenProps {
   share: LanShareState;
   chat: LanChatState;
+  /** Sous-onglet affiché (tenu par App : la discussion compte ses non-lus selon qu'il est à l'écran). */
+  tab: 'games' | 'chat';
+  onTabChange: (tab: 'games' | 'chat') => void;
+  /** Mode développeur (Paramètres) : montre l'accès IA de la discussion. */
+  developerMode: boolean;
   /** Jeux présents dans le dossier de bibliothèque. */
   games: { id: string; name: string; isAdult: boolean }[];
   port: number;
@@ -103,7 +108,7 @@ function TransferRow({ transfer, gameName }: { transfer: LanTransferProgress; ga
  * (port + code à communiquer) ; à droite, envoyer des jeux de la
  * bibliothèque vers un autre PC dont la réception est ouverte.
  */
-export default function ShareScreen({ share, chat, games, port, onPortChange, getWorkImageSrc, blurAdultContent }: ShareScreenProps) {
+export default function ShareScreen({ share, chat, tab, onTabChange, developerMode, games, port, onPortChange, getWorkImageSrc, blurAdultContent }: ShareScreenProps) {
   const { receiver } = share;
   const receiving = receiver?.running ?? false;
 
@@ -170,13 +175,27 @@ export default function ShareScreen({ share, chat, games, port, onPortChange, ge
     <div data-scroll-root className="anim-stagger flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-6 pt-4">
       <h1>{t('Partage en réseau local')}</h1>
 
-      {share.error && (
+      <div className="seg self-start" role="group" aria-label={t('Partage en réseau local')}>
+        <button type="button" className="seg-opt" aria-pressed={tab === 'games'} onClick={() => onTabChange('games')}>
+          <Upload size={15} strokeWidth={2.25} />
+          {t('Transfert jeux')}
+        </button>
+        <button type="button" className="seg-opt" aria-pressed={tab === 'chat'} onClick={() => onTabChange('chat')}>
+          <MessageCircle size={15} strokeWidth={2.25} />
+          {t('Local Chat')}
+          {chat.unread > 0 && <span className="tag tag-accent">{chat.unread > 9 ? '9+' : chat.unread}</span>}
+        </button>
+      </div>
+
+      {tab === 'chat' && <ChatPanel chat={chat} developerMode={developerMode} />}
+
+      {tab === 'games' && share.error && (
         <div className="panel flex items-start justify-between gap-3 px-4 py-3 text-[14px] text-danger">
           {share.error}
         </div>
       )}
 
-      <div className="anim-stagger grid min-h-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      {tab === 'games' && <div className="anim-stagger grid min-h-0 grid-cols-1 items-start gap-4 lg:grid-cols-2">
         {/* --- Réception --- */}
         <section className="panel flex flex-col gap-4 p-5">
           <div className="flex items-start justify-between gap-4">
@@ -367,11 +386,9 @@ export default function ShareScreen({ share, chat, games, port, onPortChange, ge
             </ul>
           )}
         </section>
+      </div>}
 
-        <ChatPanel chat={chat} share={share} />
-      </div>
-
-      {hasFinished && (
+      {tab === 'games' && hasFinished && (
         <div>
           <button type="button" className="btn btn-ghost" onClick={share.clearFinished}>
             {t('Effacer les transferts terminés')}
