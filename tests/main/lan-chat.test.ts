@@ -141,6 +141,33 @@ describe('discussion entre deux instances', () => {
     expect(host.messages()).toHaveLength(2);
   });
 
+  it("un hôte relancé qui renumérote (historique non écrit) : le membre qui se reconnecte voit quand même ses nouveaux messages", async () => {
+    const watcher = make('PC-W', 'w', { apiPort: 47936, chatPort: randomPort(), discoveryPort: randomPort(), reconnectMs: 100 } as never);
+    await watcher.start();
+    await host.send('un');
+    await host.send('deux');
+    watcher.join('127.0.0.1', chatPort);
+    await until(() => watcher.messages().length === 2);
+
+    // L'hôte meurt sans avoir écrit son historique (processus tué) puis revient sur le même port.
+    await host.shutdown();
+    fs.rmSync(path.join(dir, 'a'), { recursive: true, force: true });
+    const reborn = make('PC-A', 'a', { apiPort: 47937, chatPort, discoveryPort: randomPort() });
+    await reborn.start();
+    await reborn.send('après la relance');
+    expect(reborn.messages()[0].n).toBe(1);
+
+    await until(() => watcher.messages().some(m => m.text === 'après la relance'), 3000);
+    expect(watcher.status().role).toBe('member');
+    expect(watcher.messages().map(m => m.text)).toEqual(['après la relance']);
+  });
+
+  it("l'hôte écrit chaque message tout de suite sur le disque", async () => {
+    await host.send('tout de suite');
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'a', 'lan-chat.json'), 'utf8'));
+    expect(saved.log.map((m: { text: string }) => m.text)).toEqual(['tout de suite']);
+  });
+
   it("une interface qui plante (fenêtre détruite) n'empêche ni l'enregistrement ni la diffusion d'un message", async () => {
     const broken = new LanChat({
       dataFile: path.join(dir, 'x', 'lan-chat.json'),

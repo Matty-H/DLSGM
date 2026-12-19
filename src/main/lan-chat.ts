@@ -142,6 +142,8 @@ interface Client {
   /** Messages écrits dans le salon que ce PC hébergeait avant de rejoindre celui-ci : à y reposter, sinon ils seraient perdus. */
   carry: ChatMessage[];
   forwarding?: boolean;
+  /** Identité du salon (exécution de l'hôte) dont viennent `lastN` et le journal : un hôte relancé renumérote. */
+  room?: string;
 }
 
 /** Entre deux salons, celui qui a le plus de membres garde l'hébergement ; à égalité, le plus petit identifiant (même réponse sur tous les PC). */
@@ -288,7 +290,8 @@ export class LanChat {
     this.pushMessage(this.hostLog, message);
     const frame = `data: ${JSON.stringify(message)}\n\n`;
     for (const res of this.subscribers.keys()) res.write(frame);
-    this.save();
+    // Écrit tout de suite : un DLSGM tué juste après perdrait le message et, relancé, en réutiliserait le numéro.
+    this.saveNow();
     return message;
   }
 
@@ -471,8 +474,10 @@ export class LanChat {
         json(res, 503, { error: tm('Trop de participants.') });
         return true;
       }
-      const since = Number(url.searchParams.get('since')) || 0;
-      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      // Un membre qui revient d'un autre salon (ou d'une exécution précédente de celui-ci) repart de zéro :
+      // les numéros ne se comparent qu'à l'intérieur d'un même salon.
+      const since = url.searchParams.get('room') === this.instanceId ? Number(url.searchParams.get('since')) || 0 : 0;
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-dlsgm-room': this.instanceId });
       for (const message of this.hostLog) if (message.n > since) res.write(`data: ${JSON.stringify(message)}\n\n`);
       res.write(': ok\n\n');
       this.subscribers.set(res, name);
@@ -545,7 +550,7 @@ export class LanChat {
       {
         host: client.host,
         port: client.port,
-        path: `/dlsgm/chat/stream?since=${client.lastN}`,
+        path: `/dlsgm/chat/stream?since=${client.lastN}${client.room ? `&room=${encodeURIComponent(client.room)}` : ''}`,
         method: 'GET',
         headers: { 'x-dlsgm-name': encodeURIComponent(this.deps.deviceName()), accept: 'text/event-stream' }
       },
@@ -554,6 +559,16 @@ export class LanChat {
           res.resume();
           this.fail(client, tm('Le salon a refusé la connexion.'), true);
           return;
+        }
+        const room = res.headers['x-dlsgm-room'];
+        if (typeof room === 'string' && room !== client.room) {
+          // Autre salon à la même adresse (hôte relancé) : il rejoue tout son historique, qui remplace le nôtre.
+          if (client.room !== undefined) {
+            this.memberLog = [];
+            this.emit({ type: 'reset' });
+          }
+          client.room = room;
+          client.lastN = 0;
         }
         this.connected = true;
         this.connectedOnce = true;
