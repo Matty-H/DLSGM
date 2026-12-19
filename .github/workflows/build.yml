@@ -35,6 +35,11 @@ jobs:
   # Windows et macOS publient en parallèle : chacun voyait « pas de release »
   # et tentait de la créer (422 already_exists, observé en 1.10.4). On la crée
   # donc une fois ici ; electron-builder n'a plus qu'à y téléverser ses fichiers.
+  # En brouillon : publiée tout de suite, elle devenait « latest » sans aucun
+  # fichier, et une recherche de mise à jour pendant les builds tombait sur un
+  # 404 (latest-mac.yml / latest.yml absents, observé en 1.11.1). electron-builder
+  # téléverse dans un brouillon existant sans le publier ; release-notes le publie
+  # une fois les deux builds terminés.
   create-release:
     runs-on: ubuntu-latest
     steps:
@@ -44,7 +49,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes ""
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "" --draft
 
   build-windows:
     needs: [test, create-release]
@@ -148,3 +153,9 @@ jobs:
           grep -vE '^\s*(#|$)' .github/release-titles.txt | tr -d '\r' | while read -r version title; do
             gh release edit "v$version" --repo "$GITHUB_REPOSITORY" --title "$version - $title" < /dev/null || echo "No release for v$version"
           done
+
+      # En dernier : la release n'est visible des mises à jour qu'avec tous ses fichiers.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
