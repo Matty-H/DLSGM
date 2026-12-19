@@ -12,6 +12,8 @@ export interface TopNavProps {
   onToggleFullscreen: () => void;
   /** Réception réseau local ouverte : pastille sur l'onglet Partage. */
   isReceiving?: boolean;
+  /** Messages de la discussion LAN pas encore vus (pastille sur l'onglet Partage). */
+  unreadChat?: number;
   /** Une page précédente existe : bouton « retour » (Alt + ←, bouton précédent de la souris). */
   canGoBack?: boolean;
   onBack?: () => void;
@@ -52,7 +54,7 @@ function Clock() {
 // de décaler le logo sur le côté.
 const MACOS_TRAFFIC_LIGHTS_TOP_PADDING = 30;
 
-export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleFullscreen, isReceiving, canGoBack, onBack }: TopNavProps) {
+export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleFullscreen, isReceiving, unreadChat = 0, canGoBack, onBack }: TopNavProps) {
   // En plein écran natif macOS, les feux tricolores disparaissent avec la
   // barre de titre : plus besoin de leur laisser de la place.
   const isMac = window.electronAPI.platform === 'darwin' && !isFullscreen;
@@ -96,6 +98,11 @@ export default function TopNav({ activeTab, onTabChange, isFullscreen, onToggleF
               <span className={active ? 'hidden sm:inline' : 'hidden min-[1180px]:inline'}>{tr(label)}</span>
               {id === 'share' && isReceiving && (
                 <span className="anim-live h-2 w-2 rounded-full bg-play" title={t('Réception ouverte')} aria-label={t('Réception ouverte')} />
+              )}
+              {id === 'share' && unreadChat > 0 && (
+                <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold leading-[16px] tabular-nums" title={t('Messages non lus')} aria-label={t('Messages non lus')}>
+                  {unreadChat > 9 ? '9+' : unreadChat}
+                </span>
               )}
             </button>
           );

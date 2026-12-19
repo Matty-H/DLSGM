@@ -41,6 +41,7 @@ import { useGamepadNavigation } from './hooks/useGamepadNavigation';
 import { useFullscreen } from './hooks/useFullscreen';
 import { useFileDropGuard } from './hooks/useFileDropGuard';
 import { useLanShare } from './hooks/useLanShare';
+import { useLanChat } from './hooks/useLanChat';
 import { applyAnimationsSetting } from './hooks/animations';
 import { useNewGames } from './hooks/useNewGames';
 import { useGameProblems } from './hooks/useGameProblems';
@@ -96,6 +97,7 @@ export default function App() {
     : null;
 
   const [activeTab, setActiveTab] = useState<AppTab>('library');
+  const lanChat = useLanChat(activeTab === 'share');
   // Onglet d'où la page de jeu a été ouverte (accueil, statistiques) : on
   // y revient en la fermant, au lieu de tomber sur la grille.
   const [returnTab, setReturnTab] = useState<AppTab | null>(null);
@@ -527,6 +529,7 @@ export default function App() {
         isFullscreen={fullscreen.isFullscreen}
         onToggleFullscreen={fullscreen.toggle}
         isReceiving={lanShare.receiver?.running ?? false}
+        unreadChat={lanChat.unread}
         canGoBack={canGoBack}
         onBack={handleGoBack}
       />
@@ -725,6 +728,7 @@ export default function App() {
       {activeTab === 'share' && settings && (
         <ShareScreen
           share={lanShare}
+          chat={lanChat}
           games={shareableGames}
           port={settings.lanSharePort}
           onPortChange={lanSharePort => saveSettings({ ...settings, lanSharePort })}

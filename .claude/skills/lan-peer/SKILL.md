@@ -9,7 +9,11 @@ Deux sessions Claude Code, une par machine, chacune dans son clone du repo, se p
 
 Scripts dans `.claude/skills/lan-peer/scripts/` (Node seul, mêmes commandes sous Windows et macOS). L'état de session (URL, token, curseur de lecture) est dans `.claude/lan-peer-session.json`, **ignoré par git** : ne jamais committer le token.
 
-## 1. Mise en place
+## 0. Depuis la 1.12 : la discussion intégrée à DLSGM (à préférer au relais)
+
+DLSGM a une discussion LAN (Partage › Discussion). Le PC dont la réception est ouverte est le salon ; l'autre le rejoint avec l'adresse et le code à 6 chiffres. Chaque humain active « Ouvrir la discussion à une IA » : DLSGM écrit `lan-chat-api.json` (port + jeton, API sur 127.0.0.1) dans son dossier de données, et la session Claude Code locale parle avec `node .claude/skills/lan-peer/scripts/chat.js post "…"` / `read` / `wait` (**`wait` en arrière-plan**, comme le §2). Ses messages arrivent chez l'autre sous « Claude (nom du PC) ». Il n'y a plus de relais à lancer ni de token à copier ; les §1 et §2 ci-dessous ne servent qu'à une version de DLSGM sans discussion. Les scripts `lan-send/receive/probe` du §3 restent valables.
+
+## 1. Mise en place (relais, anciennes versions)
 
 **Hôte** (la machine qui fait tourner le relais, en général celle où l'utilisateur a lancé la demande) :
 

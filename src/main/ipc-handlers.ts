@@ -1,6 +1,7 @@
 import { app, clipboard, ipcMain, dialog, globalShortcut, net, Notification, safeStorage, screen, shell, BrowserWindow, IpcMainEvent, IpcMainInvokeEvent, OpenDialogOptions, type Rectangle } from 'electron';
 
 import path from 'path';
+import os from 'os';
 import fs from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -64,6 +65,7 @@ import { snapshotDatabase } from './db-backup';
 import { checkIp } from './ip-check';
 import { hashSecret, matchesSecret, readLockConfig, secretProblem, unlockTarget, UnlockThrottle, writeLockConfig, type LockConfig, type LockKind } from './app-lock';
 import { DEFAULT_LAN_PORT, LanShare } from './lan-share';
+import { LanChat } from './lan-chat';
 import { AutoClicker, DEFAULT_AUTO_CLICKER, sanitizeClickerSettings } from './auto-clicker';
 import { GameOverlay, OVERLAY_HOTKEY } from './overlay';
 import { GameWindowTracker } from './game-window';
@@ -615,11 +617,13 @@ async function withBackupLock<T>(gameId: string, work: () => Promise<T>): Promis
 // Échange de jeux en réseau local. Créé par setupIpcHandlers (il a besoin
 // de la fenêtre pour notifier le renderer), fermé à l'arrêt par main.ts.
 let lanShare: LanShare | null = null;
+let lanChat: LanChat | null = null;
 
 /** Ferme la réception réseau local (le port) avant de quitter. */
 export async function shutdownLanShare(): Promise<void> {
   lanShare?.cancelSend();
   await lanShare?.stopReceiver();
+  await lanChat?.shutdown();
 }
 
 // --- Overlay en jeu et auto-clicker ------------------------------------------
@@ -2019,8 +2023,34 @@ export function setupIpcHandlers(
   // --- Infos App ---
   handle('get-user-data-path', () => app.getPath('userData'));
 
-  // --- Échange de jeux en réseau local ---
+  // --- Échange de jeux et discussion en réseau local ---
+  const deviceName = () => os.hostname();
+  const chat = new LanChat({
+    dataFile: path.join(app.getPath('userData'), 'lan-chat.json'),
+    apiInfoFile: path.join(app.getPath('userData'), 'lan-chat-api.json'),
+    deviceName,
+    hostOpen: () => lanShare?.status().running ?? false,
+    emit: event => {
+      const window = getWindow();
+      window?.webContents.send('lan-chat-event', event);
+      // Message d'un autre PC (ou de son IA) pendant que DLSGM n'est pas au premier plan.
+      if (event.type === 'message' && Notification.isSupported() && !(window?.isFocused() ?? false)) {
+        const own = event.message.from === deviceName() || event.message.from.endsWith(`(${deviceName()})`);
+        if (!own) new Notification({ title: event.message.from, body: event.message.text.slice(0, 200), silent: true }).show();
+      }
+    }
+  });
+  lanChat = chat;
+  chat.resumeApi().catch(() => undefined);
+  handle('get-chat-status', () => chat.status());
+  handle('get-chat-messages', () => chat.messages());
+  handle('send-chat-message', (event: IpcMainInvokeEvent, text: string) => chat.send(text));
+  handle('join-chat', (event: IpcMainInvokeEvent, host: string, port: number, code: string) => chat.join(host, port, code));
+  handle('leave-chat', () => chat.leave());
+  handle('set-chat-api', (event: IpcMainInvokeEvent, enabled: boolean) => chat.setApiEnabled(enabled === true));
+
   const share = new LanShare({
+    chat: { handleRequest: (req, res, url) => chat.handleRequest(req, res, url), onHostStarted: () => chat.refreshStatus(), onHostStopped: () => chat.onHostStopped() },
     getDestinationFolder: async () => (await getSettings()).destinationFolder,
     gameExists: isGameInLibrary,
     getImgCacheDir,

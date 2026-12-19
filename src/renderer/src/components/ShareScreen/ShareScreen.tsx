@@ -3,11 +3,14 @@ import { createPortal } from 'react-dom';
 import { PLACEHOLDER_IMAGE } from '../../lib/constants.js';
 import { Download, Monitor, RefreshCw, Search, Send, Upload, X } from 'lucide-react';
 import type { LanShareState } from '../../hooks/useLanShare';
+import type { LanChatState } from '../../hooks/useLanChat';
+import ChatPanel from './ChatPanel';
 import { formatBytes, parseLanAddress, progressRatio, type LanTransferProgress } from '../../lib/lanShare.js';
 import { msg, t, tr } from '../../lib/i18n.js';
 
 export interface ShareScreenProps {
   share: LanShareState;
+  chat: LanChatState;
   /** Jeux présents dans le dossier de bibliothèque. */
   games: { id: string; name: string; isAdult: boolean }[];
   port: number;
@@ -100,7 +103,7 @@ function TransferRow({ transfer, gameName }: { transfer: LanTransferProgress; ga
  * (port + code à communiquer) ; à droite, envoyer des jeux de la
  * bibliothèque vers un autre PC dont la réception est ouverte.
  */
-export default function ShareScreen({ share, games, port, onPortChange, getWorkImageSrc, blurAdultContent }: ShareScreenProps) {
+export default function ShareScreen({ share, chat, games, port, onPortChange, getWorkImageSrc, blurAdultContent }: ShareScreenProps) {
   const { receiver } = share;
   const receiving = receiver?.running ?? false;
 
@@ -364,6 +367,8 @@ export default function ShareScreen({ share, games, port, onPortChange, getWorkI
             </ul>
           )}
         </section>
+
+        <ChatPanel chat={chat} share={share} />
       </div>
 
       {hasFinished && (

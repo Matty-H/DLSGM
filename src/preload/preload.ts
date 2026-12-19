@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { ArchiveIdRequest, ArchiveImportProgress, AutoClickerStatus, DictionaryStatus, ElectronAPI, GameDiskUsage, MacroRecorderStatus, OcrView, TextractorView, PixelTriggerStatus, TriggerZonesView, LanReceiverStatus, LanTransferProgress, UpdateDownloadProgress } from '../shared/ipc-types';
+import type { ArchiveIdRequest, ArchiveImportProgress, AutoClickerStatus, DictionaryStatus, ElectronAPI, GameDiskUsage, MacroRecorderStatus, OcrView, TextractorView, PixelTriggerStatus, TriggerZonesView, LanReceiverStatus, LanTransferProgress, ChatEvent, UpdateDownloadProgress } from '../shared/ipc-types';
 import type { ActiveTheme } from '../shared/themes';
 
 /**
@@ -174,6 +174,14 @@ const electronAPI: ElectronAPI = {
   discoverLanPeers: () => ipcRenderer.invoke('discover-lan-peers'),
   sendGamesOverLan: (request) => ipcRenderer.invoke('send-games-over-lan', request),
   cancelLanSend: () => ipcRenderer.invoke('cancel-lan-send'),
+
+  // Discussion en réseau local
+  getChatStatus: () => ipcRenderer.invoke('get-chat-status'),
+  getChatMessages: () => ipcRenderer.invoke('get-chat-messages'),
+  sendChatMessage: (text) => ipcRenderer.invoke('send-chat-message', text),
+  joinChat: (host, port, code) => ipcRenderer.invoke('join-chat', host, port, code),
+  leaveChat: () => ipcRenderer.invoke('leave-chat'),
+  setChatApi: (enabled) => ipcRenderer.invoke('set-chat-api', enabled),
 
   // Événements (du Main vers le Renderer)
   getOverlayState: () => ipcRenderer.invoke('get-overlay-state'),
@@ -381,6 +389,13 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('lan-receiver-status', listener);
     return () => {
       ipcRenderer.removeListener('lan-receiver-status', listener);
+    };
+  },
+  onChatEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, event: ChatEvent) => callback(event);
+    ipcRenderer.on('lan-chat-event', listener);
+    return () => {
+      ipcRenderer.removeListener('lan-chat-event', listener);
     };
   },
   onFullscreenChange: (callback) => {

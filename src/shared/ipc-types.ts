@@ -1097,6 +1097,36 @@ export interface LanReceiverStatus {
   stoppedReason?: string;
 }
 
+/** Message de la discussion en réseau local ; `n` est le numéro donné par le salon. */
+export interface ChatMessage {
+  n: number;
+  ts: number;
+  from: string;
+  text: string;
+}
+
+export interface ChatStatus {
+  /** `host` : ce PC a ouvert la réception, c'est le salon ; `member` : il a rejoint celui d'un autre ; `off` : rien. */
+  role: 'off' | 'host' | 'member';
+  /** Salon : toujours vrai ; membre : le flux du salon est ouvert. */
+  connected: boolean;
+  /** Membre : adresse du salon rejoint. */
+  peerLabel?: string;
+  /** Salon : noms des PC connectés. */
+  members: string[];
+  deviceName: string;
+  /** API locale (127.0.0.1) pour une session Claude Code ; le jeton est dans un fichier, jamais montré ici. */
+  apiEnabled: boolean;
+  apiPort: number;
+  error?: string;
+}
+
+export type ChatEvent =
+  | { type: 'message'; message: ChatMessage }
+  | { type: 'status'; status: ChatStatus }
+  /** La liste de messages affichée change de source (salon rejoint ou quitté) : la relire. */
+  | { type: 'reset' };
+
 export interface LanTransferProgress {
   /** Identifiant stable du transfert (clé côté renderer). */
   key: string;
@@ -1596,6 +1626,15 @@ export interface ElectronAPI {
   sendGamesOverLan(request: LanSendRequest): Promise<LanSendResult>;
   cancelLanSend(): Promise<void>;
 
+  // Discussion en réseau local (src/main/lan-chat.ts)
+  getChatStatus(): Promise<ChatStatus>;
+  getChatMessages(): Promise<ChatMessage[]>;
+  sendChatMessage(text: string): Promise<void>;
+  joinChat(host: string, port: number, code: string): Promise<ChatStatus>;
+  leaveChat(): Promise<ChatStatus>;
+  /** Active ou coupe l'API locale de l'IA ; le jeton est écrit dans `lan-chat-api.json` (dossier de données). */
+  setChatApi(enabled: boolean): Promise<ChatStatus>;
+
   // Overlay en jeu et auto-clicker (src/main/overlay.ts, src/main/auto-clicker.ts)
   getOverlayState(): Promise<OverlayState>;
   hideOverlay(): Promise<void>;
@@ -1732,6 +1771,8 @@ export interface ElectronAPI {
   onLanTransferProgress(callback: (progress: LanTransferProgress) => void): () => void;
   /** Changements d'état de la réception non demandés par le renderer (arrêt automatique). */
   onLanReceiverStatus(callback: (status: LanReceiverStatus) => void): () => void;
+  /** Messages, état et changements de salon de la discussion LAN. */
+  onChatEvent(callback: (event: ChatEvent) => void): () => void;
   /** Abonnement aux changements de plein écran (F11, bouton, paramètre) ; renvoie la fonction de désabonnement. */
   onFullscreenChange(callback: (isFullscreen: boolean) => void): () => void;
 }
