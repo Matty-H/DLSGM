@@ -66,3 +66,4 @@ Dépassement connu et accepté : le total commun de `.claude/rules/*.md` (16 000
 | 2026-12-19 | Règle `extension-navigateur.md` (bump de `manifest.version`, serveur local) | extension sans aucune documentation | règle chargée quand `extension/` est touché | |
 | 2026-12-19 | `remappage-clavier.md` découpée de `outils-en-jeu.md` | plafond 13 000 dépassé | `doc_budget.py` | |
 | 2026-12-19 | Drapeau `absentFromDlsite` (fiche vide en direct et par le VPN) | re-fetchs automatiques inutiles à chaque scan | requêtes par scan pour ces fiches | |
+| 2026-12-19 | Skill `lan-peer` : écoute par Monitor + `chat.js follow`, messages `(info)` qui ne réveillent pas, pas d'accusé de réception seul ; reprise après `/clear` (hook SessionStart) | chaque message du salon coûtait ~4 appels d'outil (`wait` en arrière-plan, lecture, relance) | appels d'outil par message reçu dans les transcripts RTC (≈4 avant) | |

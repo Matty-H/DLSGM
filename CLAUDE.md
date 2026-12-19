@@ -214,7 +214,8 @@ Each feature's design notes, measured facts and invariants live in one rule file
 | `.claude/rules/outils-en-jeu.md` | Outils en jeu : overlay, auto-clicker, détecteur de rythme, macros, captures, super panique |
 | `.claude/rules/remappage-clavier.md` | Remappage des touches (crochet clavier, éditeur, overlay) |
 | `.claude/rules/ocr.md` | Traduction à l'écran (OCR) et dictionnaire hors ligne |
-| `.claude/rules/reseau.md` | Réseau : proxy DLsite, VPN, partage LAN |
+| `.claude/rules/reseau.md` | Réseau : proxy DLsite, VPN, partage de jeux en LAN |
+| `.claude/rules/lan-chat.md` | Local Chat (discussion LAN), accès IA, skill `lan-peer` |
 | `.claude/rules/extension-navigateur.md` | Extension Chrome (DLsite → liste de souhaits), serveur local, bump de version |
 | `.claude/rules/i18n.md` | Langue de l'interface et traductions |
 | `.claude/rules/apparence.md` | Thèmes, icônes, animations, assistant de premier lancement, captures du README |

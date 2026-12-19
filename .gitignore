@@ -9,6 +9,7 @@ TODO
 !.claude/skills/
 !.claude/rules/
 !.claude/bilan.md
+!.claude/settings.json
 .claude/lan-peer-session.json
 
 FEATURES-PROPOSEES.md

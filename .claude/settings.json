@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "clear|startup", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/skills/lan-peer/scripts/reprise-hook.js\"" } ] }
+    ]
+  }
+}
