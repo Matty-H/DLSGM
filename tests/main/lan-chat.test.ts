@@ -118,6 +118,50 @@ describe('discussion entre deux instances', () => {
     expect(host.messages()[0].from).toBe('Marc');
   });
 
+  it("un hôte qui rejoint un autre salon y reposte ce qu'on lui a écrit en hébergeant, sous le nom d'origine", async () => {
+    // L'historique d'un lancement précédent n'est pas reposté : seul ce qui a été écrit dans ce salon-ci l'est.
+    await member.send('écrit chez B, seul');
+    const third = make('PC-C', 'c', { apiPort: 47934, chatPort: randomPort(), discoveryPort: randomPort() });
+    await third.start();
+    third.join('127.0.0.1', (member as unknown as { chatPort: number }).chatPort);
+    await until(() => third.status().connected);
+    await third.send('de C chez B');
+    await until(() => member.messages().length === 2);
+
+    member.join('127.0.0.1', chatPort);
+    await until(() => host.messages().length === 2);
+    expect(host.messages()).toMatchObject([
+      { n: 1, from: 'PC-B', text: 'écrit chez B, seul' },
+      { n: 2, from: 'PC-C', text: 'de C chez B' }
+    ]);
+    // Une fois reposté, il ne l'est plus à la reconnexion suivante.
+    member.join('127.0.0.1', chatPort);
+    await until(() => member.status().connected && member.messages().length === 2);
+    await new Promise(r => setTimeout(r, 200));
+    expect(host.messages()).toHaveLength(2);
+  });
+
+  it("une interface qui plante (fenêtre détruite) n'empêche ni l'enregistrement ni la diffusion d'un message", async () => {
+    const broken = new LanChat({
+      dataFile: path.join(dir, 'x', 'lan-chat.json'),
+      apiInfoFile: path.join(dir, 'x', 'lan-chat-api.json'),
+      deviceName: () => 'PC-X',
+      emit: () => {
+        throw new Error('Object has been destroyed');
+      },
+      apiPort: 47935,
+      chatPort: randomPort(),
+      discoveryPort: randomPort()
+    });
+    instances.push(broken);
+    await broken.start();
+    member.join('127.0.0.1', (broken as unknown as { chatPort: number }).chatPort);
+    await until(() => member.status().connected);
+    await broken.send('malgré tout');
+    await until(() => member.messages().length === 1);
+    expect(broken.messages()).toMatchObject([{ text: 'malgré tout' }]);
+  });
+
   it("rejoindre un autre salon quitte le sien, et une adresse absurde est refusée", () => {
     expect(() => member.join('pas une adresse', chatPort)).toThrow();
     expect(() => member.join('127.0.0.1', 0)).toThrow();
@@ -216,6 +260,31 @@ describe('un seul salon par réseau', () => {
     await until(() => last.messages().length === 2);
   });
 
+  it("ce qui est écrit pendant l'absence de l'hôte survit à son retour, quel que soit celui qui garde le salon", async () => {
+    const { chats, ports } = await lan(['PC-1', 'PC-2']);
+    await until(() => settled(chats), 6000);
+    const [boss] = hosts(chats);
+    const other = chats.find(c => c !== boss)!;
+    const bossIndex = chats.indexOf(boss);
+    await boss.shutdown();
+    await until(() => other.status().role === 'host', 6000);
+    await other.send("pendant l'absence");
+
+    const name = bossIndex === 0 ? 'PC-1' : 'PC-2';
+    const back = make(name, `lan-${name}`, {
+      apiPort: 47945,
+      ...ports[bossIndex],
+      discoveryTargets: [{ host: '127.0.0.1', port: ports[1 - bossIndex].discoveryPort }],
+      reconnectMs: 60,
+      searchMs: 150
+    } as never);
+    await back.start();
+    const pair = [back, other];
+    await until(() => settled(pair), 6000);
+    const [final] = hosts(pair);
+    await until(() => final.messages().some(m => m.text === "pendant l'absence"), 3000);
+  });
+
   it('un salon plus peuplé garde son hôte, un arrivant seul le rejoint', async () => {
     const { chats } = await lan(['PC-1', 'PC-2']);
     await until(() => settled(chats), 6000);
@@ -224,9 +293,10 @@ describe('un seul salon par réseau', () => {
     // Le nouveau PC cherche l'ancien hôte, qui n'a pas besoin de le chercher.
     const arriving = make('PC-9', 'lan-late', { apiPort: 47949, ...ports, discoveryTargets: [{ host: '127.0.0.1', port: (boss as unknown as { discoveryPort: number }).discoveryPort }], reconnectMs: 60, searchMs: 150 } as never);
     await arriving.start();
-    await until(() => arriving.status().role === 'member', 6000);
+    // Le rôle passe à « member » dès la décision de rejoindre ; l'hôte ne le compte qu'une fois le flux ouvert.
+    await until(() => arriving.status().role === 'member' && arriving.status().connected, 6000);
+    await until(() => boss.status().members.length === 2);
     expect(boss.status().role).toBe('host');
-    expect(boss.status().members).toHaveLength(2);
   });
 });
 

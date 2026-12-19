@@ -139,6 +139,9 @@ interface Client {
   stopped: boolean;
   /** Échecs de connexion d'affilée : au-delà de MAX_FAILURES, le salon est considéré perdu et ce PC en reprend l'hébergement. */
   failures: number;
+  /** Messages écrits dans le salon que ce PC hébergeait avant de rejoindre celui-ci : à y reposter, sinon ils seraient perdus. */
+  carry: ChatMessage[];
+  forwarding?: boolean;
 }
 
 /** Entre deux salons, celui qui a le plus de membres garde l'hébergement ; à égalité, le plus petit identifiant (même réponse sur tous les PC). */
@@ -174,6 +177,8 @@ export class LanChat {
   /** Le salon rejoint a déjà répondu : son journal vaut la peine d'être repris si on en prend la suite. */
   private connectedOnce = false;
   private reconnectMs: number;
+  /** Premier numéro écrit dans le salon que ce PC héberge en ce moment (l'historique d'avant est déjà connu des autres ou ancien). */
+  private hostedFrom = 1;
 
   constructor(private deps: LanChatDeps) {
     this.apiPort = deps.apiPort ?? CHAT_API_PORT;
@@ -181,6 +186,7 @@ export class LanChat {
     this.discoveryPort = deps.discoveryPort ?? CHAT_DISCOVERY_PORT;
     this.reconnectMs = deps.reconnectMs ?? RECONNECT_MS;
     this.load();
+    this.hostedFrom = this.nextN;
   }
 
   // ---------------------------------------------------------------------
@@ -250,7 +256,16 @@ export class LanChat {
 
   /** À rappeler quand quelque chose qui change `status()` s'est produit (réception ouverte/fermée...). */
   refreshStatus(): void {
-    this.deps.emit({ type: 'status', status: this.status() });
+    this.emit({ type: 'status', status: this.status() });
+  }
+
+  /** Prévient l'interface. Un échec (fenêtre détruite...) ne doit jamais empêcher un message d'être enregistré et diffusé. */
+  private emit(event: ChatEvent): void {
+    try {
+      this.deps.emit(event);
+    } catch (error) {
+      console.warn('Discussion LAN, interface non prévenue:', (error as Error).message);
+    }
   }
 
   private wake(): void {
@@ -260,7 +275,7 @@ export class LanChat {
   private pushMessage(list: ChatMessage[], message: ChatMessage): void {
     list.push(message);
     if (list.length > MAX_HISTORY) list.splice(0, list.length - MAX_HISTORY);
-    this.deps.emit({ type: 'message', message });
+    this.emit({ type: 'message', message });
     this.wake();
   }
 
@@ -315,7 +330,7 @@ export class LanChat {
     if (this.client) {
       this.stopClient();
       this.memberLog = [];
-      this.deps.emit({ type: 'reset' });
+      this.emit({ type: 'reset' });
     }
     this.responder?.close();
     this.responder = null;
@@ -427,12 +442,13 @@ export class LanChat {
     if (adopted.length > 0) {
       this.hostLog = adopted;
       this.nextN = adopted[adopted.length - 1].n + 1;
+      this.hostedFrom = this.nextN;
       this.save();
     }
     this.memberLog = [];
     this.error = undefined;
     this.epoch = crypto.randomUUID();
-    this.deps.emit({ type: 'reset' });
+    this.emit({ type: 'reset' });
     this.refreshStatus();
   }
 
@@ -496,6 +512,8 @@ export class LanChat {
 
   join(host: string, port: number, label?: string): ChatStatus {
     if (typeof host !== 'string' || !/^[a-zA-Z0-9.\-]{1,253}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(tm('Adresse invalide.'));
+    // Ce que ce PC a reçu en hébergeant n'existe que chez lui : il le repostera chez le nouvel hôte.
+    const carry = this.client ? [] : this.hostLog.filter(message => message.n >= this.hostedFrom);
     this.stopClient();
     // Ceux qui étaient dans le salon de ce PC le quittent : leur recherche les mènera au nouvel hôte.
     for (const res of [...this.subscribers.keys()]) res.end();
@@ -504,8 +522,8 @@ export class LanChat {
     this.memberLog = [];
     this.connectedOnce = false;
     this.epoch = crypto.randomUUID();
-    this.client = { host, port, label: label ? sanitizeName(label, host) : `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false, failures: 0 };
-    this.deps.emit({ type: 'reset' });
+    this.client = { host, port, label: label ? sanitizeName(label, host) : `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false, failures: 0, carry };
+    this.emit({ type: 'reset' });
     this.connect(this.client);
     this.refreshStatus();
     return this.status();
@@ -542,6 +560,7 @@ export class LanChat {
         client.failures = 0;
         this.error = undefined;
         this.refreshStatus();
+        if (client.carry.length > 0) void this.forwardCarry(client);
         let buffer = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => {
@@ -583,6 +602,30 @@ export class LanChat {
       return;
     }
     this.refreshStatus();
+  }
+
+  /** Reposte, dans l'ordre et sous leur nom d'origine, les messages du salon que ce PC hébergeait ; ce qui échoue sera retenté à la reconnexion. */
+  private async forwardCarry(client: Client): Promise<void> {
+    if (client.forwarding) return;
+    client.forwarding = true;
+    try {
+      await this.forwardCarryNow(client);
+    } finally {
+      client.forwarding = false;
+    }
+  }
+
+  private async forwardCarryNow(client: Client): Promise<void> {
+    while (client.carry.length > 0 && this.client === client && this.connected) {
+      const message = client.carry[0];
+      try {
+        await this.postToHost(client, message.text, message.from);
+      } catch {
+        return;
+      }
+      client.carry.shift();
+    }
+    if (this.client === client && client.carry.length === 0) this.hostedFrom = this.nextN;
   }
 
   private postToHost(client: Client, text: string, from: string): Promise<void> {

@@ -27,7 +27,11 @@ let lockWindow: BrowserWindow | null = null;
 // whenReady() plus bas restent gardés par `gotLock` pour ne pas toucher aux
 // stores dans le process perdant.
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) app.quit();
+if (!gotLock) {
+  // Sans ce message, `npm run dev` s'arrête net (Electron quitte avec le code 0 et concurrently coupe tout).
+  console.error('DLSGM est déjà ouvert avec ce profil : cette instance se ferme (quitter l\'autre, Cmd+Q sur Mac).');
+  app.quit();
+}
 
 app.on('second-instance', () => {
   // Une deuxième ouverture (double-clic, ou le relancement de secours après
@@ -132,7 +136,12 @@ function createWindow(): void {
   window.on('close', (event) => hideInsteadOfClose(event, window));
   // L'overlay en jeu (fenêtre cachée) empêcherait sinon « toutes les fenêtres
   // fermées » de quitter l'application.
-  window.on('closed', () => shutdownInGameTools());
+  window.on('closed', () => {
+    // Sur Mac l'application survit à sa fenêtre : une fenêtre détruite gardée ici
+    // ferait échouer tout `webContents.send` (« Object has been destroyed »).
+    if (mainWindow === window) mainWindow = null;
+    shutdownInGameTools();
+  });
   window.on('enter-full-screen', () => window.webContents.send('fullscreen-changed', true));
   window.on('leave-full-screen', () => window.webContents.send('fullscreen-changed', false));
 
@@ -256,7 +265,7 @@ app.whenReady().then(async () => {
 
   // Rien ne sort avant que le mode VPN soit connu et appliqué (plus bas).
   await blockNetwork().catch(error => console.error('Blocage du réseau au démarrage impossible :', error));
-  const getWindow = () => mainWindow;
+  const getWindow = () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
   onThemeIcon(setTrayIcon);
   setupIpcHandlers(getWindow, settings => setTrayEnabled(Boolean(settings.closeToTray), getWindow), {
     preloadPath: PRELOAD_PATH,
