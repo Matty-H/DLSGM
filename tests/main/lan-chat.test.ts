@@ -37,7 +37,7 @@ const instances: LanChat[] = [];
 
 const randomPort = () => 20000 + Math.floor(Math.random() * 20000);
 
-function make(name: string, sub: string, ports: { apiPort: number; chatPort?: number; discoveryPort?: number }, events: ChatEvent[] = []) {
+function make(name: string, sub: string, ports: Partial<ConstructorParameters<typeof LanChat>[0]> & { apiPort: number }, events: ChatEvent[] = []) {
   const chat = new LanChat({
     dataFile: path.join(dir, sub, 'lan-chat.json'),
     apiInfoFile: path.join(dir, sub, 'lan-chat-api.json'),
@@ -147,7 +147,8 @@ describe('discussion entre deux instances', () => {
         socket.send(payload, discoveryPort, '127.0.0.1');
       });
     const reply = await ask('DLSGM_CHAT_DISCOVER_1');
-    expect(JSON.parse(reply!)).toEqual({ app: 'DLSGM-CHAT', name: 'PC-A', port: chatPort });
+    expect(JSON.parse(reply!)).toMatchObject({ app: 'DLSGM-CHAT', name: 'PC-A', port: chatPort, role: 'host', members: 0 });
+    expect(typeof JSON.parse(reply!).id).toBe('string');
     expect(await ask('autre chose')).toBeNull();
     // Invisible : plus de réponse.
     await host.setEnabled(false);
@@ -156,6 +157,76 @@ describe('discussion entre deux instances', () => {
 
   it("ne se trouve pas lui-même en cherchant d'autres PC", async () => {
     expect(await host.discoverPeers()).toEqual([]);
+  });
+});
+
+describe('un seul salon par réseau', () => {
+  // Instances sur une même machine : chacune interroge directement la découverte des autres.
+  async function lan(names: string[]) {
+    const ports = names.map(() => ({ chatPort: randomPort(), discoveryPort: randomPort() }));
+    const chats = names.map((name, i) =>
+      make(name, `lan-${name}`, {
+        apiPort: 47940 + i,
+        ...ports[i],
+        discoveryTargets: ports.filter((_, j) => j !== i).map(p => ({ host: '127.0.0.1', port: p.discoveryPort })),
+        reconnectMs: 60,
+        searchMs: 150
+      } as never)
+    );
+    for (const chat of chats) await chat.start();
+    return { chats, ports };
+  }
+  const hosts = (chats: LanChat[]) => chats.filter(c => c.status().role === 'host');
+  const settled = (chats: LanChat[]) => hosts(chats).length === 1 && chats.every(c => c.status().role === 'host' || c.status().connected);
+
+  it('deux PC se retrouvent tout seuls dans un seul salon, et les messages passent', async () => {
+    const { chats } = await lan(['PC-1', 'PC-2']);
+    await until(() => settled(chats), 6000);
+    const [boss] = hosts(chats);
+    const other = chats.find(c => c !== boss)!;
+    expect(other.status().role).toBe('member');
+    await other.send('depuis le membre');
+    await until(() => boss.messages().length === 1 && other.messages().length === 1);
+    expect(boss.status().members).toHaveLength(1);
+  });
+
+  it("à trois, tout le monde finit dans le salon d'un même hôte", async () => {
+    const { chats } = await lan(['PC-1', 'PC-2', 'PC-3']);
+    await until(() => settled(chats), 8000);
+    expect(hosts(chats)).toHaveLength(1);
+    expect(hosts(chats)[0].status().members).toHaveLength(2);
+  });
+
+  it("quand l'hôte s'en va, un autre PC reprend l'hébergement avec l'historique, et les derniers le rejoignent", async () => {
+    const { chats } = await lan(['PC-1', 'PC-2', 'PC-3']);
+    await until(() => settled(chats), 8000);
+    const [boss] = hosts(chats);
+    await boss.send('avant le départ');
+    const rest = chats.filter(c => c !== boss);
+    await until(() => rest.every(c => c.messages().length === 1));
+
+    await boss.shutdown();
+    await until(() => settled(rest), 10000);
+    const [next] = hosts(rest);
+    expect(next.messages()).toMatchObject([{ n: 1, text: 'avant le départ' }]);
+    // La numérotation continue après l'ancien hôte.
+    await next.send('après');
+    expect(next.messages()[1].n).toBe(2);
+    const last = rest.find(c => c !== next)!;
+    await until(() => last.messages().length === 2);
+  });
+
+  it('un salon plus peuplé garde son hôte, un arrivant seul le rejoint', async () => {
+    const { chats } = await lan(['PC-1', 'PC-2']);
+    await until(() => settled(chats), 6000);
+    const [boss] = hosts(chats);
+    const ports = { chatPort: randomPort(), discoveryPort: randomPort() };
+    // Le nouveau PC cherche l'ancien hôte, qui n'a pas besoin de le chercher.
+    const arriving = make('PC-9', 'lan-late', { apiPort: 47949, ...ports, discoveryTargets: [{ host: '127.0.0.1', port: (boss as unknown as { discoveryPort: number }).discoveryPort }], reconnectMs: 60, searchMs: 150 } as never);
+    await arriving.start();
+    await until(() => arriving.status().role === 'member', 6000);
+    expect(boss.status().role).toBe('host');
+    expect(boss.status().members).toHaveLength(2);
   });
 });
 

@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   appendMessage,
-  discoverChatPeers,
   getChatMessages,
   getChatStatus,
   isOwnMessage,
-  joinChat,
-  leaveChat,
   onChatEvent,
   sendChatMessage,
   setChatApi,
   setChatEnabled,
   type ChatMessage,
-  type ChatPeer,
   type ChatStatus
 } from '../lib/lanChat.js';
 import { ipcErrorMessage } from '../lib/gameTools.js';
@@ -28,8 +24,6 @@ export function useLanChat(visible: boolean) {
   const [unread, setUnread] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [peers, setPeers] = useState<ChatPeer[]>([]);
-  const [isDiscovering, setIsDiscovering] = useState(false);
 
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -73,33 +67,11 @@ export function useLanChat(visible: boolean) {
   }, []);
 
   const send = useCallback((text: string) => run(() => sendChatMessage(text)), [run]);
-  const join = useCallback((host: string, port: number) => run(() => joinChat(host, port)), [run]);
-  const leave = useCallback(() => run(() => leaveChat()), [run]);
   const toggleApi = useCallback((enabled: boolean) => run(() => setChatApi(enabled)), [run]);
   const toggleEnabled = useCallback((enabled: boolean) => run(() => setChatEnabled(enabled)), [run]);
 
-  const discover = useCallback(async () => {
-    setIsDiscovering(true);
-    try {
-      setPeers(await discoverChatPeers());
-    } catch {
-      // la saisie de l'adresse ne dépend pas de la découverte
-    } finally {
-      setIsDiscovering(false);
-    }
-  }, []);
-
-  // Recherche automatique des autres PC tant que l'onglet Discussion est visible
-  // et qu'on n'est pas déjà dans un salon.
-  const searching = visible && status?.role !== 'member';
-  useEffect(() => {
-    if (!searching) return;
-    discover();
-    const timer = setInterval(discover, 5000);
-    return () => clearInterval(timer);
-  }, [searching, discover]);
-
-  return { status, messages, unread, error, busy, peers, isDiscovering, send, join, leave, toggleApi, toggleEnabled, discover };
+  // La recherche des autres PC et le regroupement sous un seul salon se font dans main (lan-chat.ts).
+  return { status, messages, unread, error, busy, send, toggleApi, toggleEnabled };
 }
 
 export type LanChatState = ReturnType<typeof useLanChat>;

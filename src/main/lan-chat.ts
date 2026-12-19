@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { tm } from './i18n';
-import { broadcastAddresses, localIPv4Addresses } from './lan-share';
+import { broadcastAddresses } from './lan-share';
 import type { ChatEvent, ChatMessage, ChatPeer, ChatStatus } from '../shared/ipc-types';
 
 /**
@@ -28,6 +28,8 @@ export const CHAT_PORT = 47834;
 export const CHAT_DISCOVERY_PORT = 47835;
 const CHAT_DISCOVERY_MAGIC = 'DLSGM_CHAT_DISCOVER_1';
 const DISCOVERY_WINDOW_MS = 1000;
+const SEARCH_MS = 5000;
+const MAX_FAILURES = 3;
 export const MAX_TEXT = 4000;
 const MAX_NAME = 40;
 const MAX_HISTORY = 500;
@@ -120,6 +122,11 @@ export interface LanChatDeps {
   /** Ports du salon et de sa découverte (tests : ports libres). */
   chatPort?: number;
   discoveryPort?: number;
+  /** Tests : adresses (hôte + port UDP) interrogées en plus du broadcast, pour des instances sur une même machine. */
+  discoveryTargets?: { host: string; port: number }[];
+  /** Délais (tests : courts). */
+  reconnectMs?: number;
+  searchMs?: number;
 }
 
 interface Client {
@@ -130,6 +137,13 @@ interface Client {
   timer: NodeJS.Timeout | null;
   lastN: number;
   stopped: boolean;
+  /** Échecs de connexion d'affilée : au-delà de MAX_FAILURES, le salon est considéré perdu et ce PC en reprend l'hébergement. */
+  failures: number;
+}
+
+/** Entre deux salons, celui qui a le plus de membres garde l'hébergement ; à égalité, le plus petit identifiant (même réponse sur tous les PC). */
+export function outranks(a: { id: string; members: number }, b: { id: string; members: number }): boolean {
+  return a.members !== b.members ? a.members > b.members : a.id < b.id;
 }
 
 export class LanChat {
@@ -153,11 +167,19 @@ export class LanChat {
   private server: http.Server | null = null;
   private responder: dgram.Socket | null = null;
   private serverError: string | undefined;
+  /** Identité de cette exécution : départage deux salons et évite de se trouver soi-même. */
+  private readonly instanceId = crypto.randomUUID();
+  private searchTimer: NodeJS.Timeout | null = null;
+  private searching = false;
+  /** Le salon rejoint a déjà répondu : son journal vaut la peine d'être repris si on en prend la suite. */
+  private connectedOnce = false;
+  private reconnectMs: number;
 
   constructor(private deps: LanChatDeps) {
     this.apiPort = deps.apiPort ?? CHAT_API_PORT;
     this.chatPort = deps.chatPort ?? CHAT_PORT;
     this.discoveryPort = deps.discoveryPort ?? CHAT_DISCOVERY_PORT;
+    this.reconnectMs = deps.reconnectMs ?? RECONNECT_MS;
     this.load();
   }
 
@@ -277,6 +299,10 @@ export class LanChat {
     server.on('error', error => console.warn('Salon de discussion LAN:', error.message));
     this.server = server;
     this.startResponder();
+    // Un seul salon par réseau : on cherche en continu les autres DLSGM pour se ranger sous le même hôte.
+    const every = this.deps.searchMs ?? SEARCH_MS;
+    this.searchTimer = setInterval(() => void this.search(), every);
+    setTimeout(() => void this.search(), Math.min(every, 1000)).unref();
     this.refreshStatus();
   }
 
@@ -284,6 +310,13 @@ export class LanChat {
   async stop(): Promise<void> {
     const server = this.server;
     this.server = null;
+    if (this.searchTimer) clearInterval(this.searchTimer);
+    this.searchTimer = null;
+    if (this.client) {
+      this.stopClient();
+      this.memberLog = [];
+      this.deps.emit({ type: 'reset' });
+    }
     this.responder?.close();
     this.responder = null;
     for (const res of [...this.subscribers.keys()]) res.end();
@@ -310,9 +343,10 @@ export class LanChat {
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     socket.on('message', (message, remote) => {
       if (message.toString('utf8') !== CHAT_DISCOVERY_MAGIC || !this.server) return;
-      socket.send(JSON.stringify({ app: 'DLSGM-CHAT', name: this.deps.deviceName(), port: this.chatPort }), remote.port, remote.address);
+      // `role` et `members` servent aux autres PC à savoir qui garde l'hébergement (voir `outranks`).
+      const reply = { app: 'DLSGM-CHAT', name: this.deps.deviceName(), port: this.chatPort, id: this.instanceId, role: this.role(), members: this.subscribers.size };
+      socket.send(JSON.stringify(reply), remote.port, remote.address);
     });
-    // Sans découverte, la saisie manuelle de l'adresse reste possible.
     socket.on('error', error => {
       console.warn('Découverte de la discussion LAN indisponible:', error.message);
       socket.close();
@@ -325,7 +359,6 @@ export class LanChat {
   /** Cherche les salons des autres DLSGM du réseau (broadcast UDP). */
   discoverPeers(): Promise<ChatPeer[]> {
     return new Promise(resolve => {
-      const own = new Set(localIPv4Addresses(true));
       const peers = new Map<string, ChatPeer>();
       const socket = dgram.createSocket('udp4');
       const finish = () => {
@@ -339,9 +372,10 @@ export class LanChat {
       socket.on('message', (message, remote) => {
         try {
           const reply = JSON.parse(message.toString('utf8')) as Record<string, unknown>;
-          if (reply.app !== 'DLSGM-CHAT' || typeof reply.port !== 'number' || own.has(remote.address)) return;
+          if (reply.app !== 'DLSGM-CHAT' || typeof reply.port !== 'number' || typeof reply.id !== 'string' || reply.id === this.instanceId) return;
           const name = typeof reply.name === 'string' ? sanitizeName(reply.name, remote.address) : remote.address;
-          peers.set(`${remote.address}:${reply.port}`, { name, host: remote.address, port: reply.port });
+          const members = Number.isInteger(reply.members) ? (reply.members as number) : 0;
+          peers.set(`${remote.address}:${reply.port}`, { name, host: remote.address, port: reply.port, id: reply.id.slice(0, 64), role: reply.role === 'host' ? 'host' : 'member', members });
         } catch {
           // réponse étrangère : ignorée
         }
@@ -357,9 +391,49 @@ export class LanChat {
             if (error) console.warn(`Broadcast vers ${address}:`, error.message);
           });
         }
+        for (const target of this.deps.discoveryTargets ?? []) socket.send(CHAT_DISCOVERY_MAGIC, target.port, target.host);
         setTimeout(finish, DISCOVERY_WINDOW_MS);
       });
     });
+  }
+
+  /**
+   * Un seul salon par réseau. Tant que ce PC héberge, il cherche les autres :
+   * s'il en trouve un qui a priorité (`outranks`), il le rejoint. Les membres
+   * ne cherchent pas : si leur hôte disparaît, `fail` leur rend l'hébergement
+   * et c'est cette recherche qui les regroupe de nouveau sous un seul hôte.
+   */
+  private async search(): Promise<void> {
+    if (this.searching || this.client || !this.server) return;
+    this.searching = true;
+    try {
+      const peers = await this.discoverPeers();
+      if (this.client || !this.server) return;
+      const me = { id: this.instanceId, members: this.subscribers.size };
+      let best: ChatPeer | null = null;
+      for (const peer of peers) if (peer.role === 'host' && outranks(peer, best ?? me)) best = peer;
+      if (best) this.join(best.host, best.port, best.name);
+    } catch (error) {
+      console.warn('Recherche du salon LAN:', (error as Error).message);
+    } finally {
+      this.searching = false;
+    }
+  }
+
+  /** Ce PC reprend l'hébergement (le salon rejoint a disparu) en gardant ce qu'il en avait lu. */
+  private becomeHost(): void {
+    const adopted = this.connectedOnce ? this.memberLog.slice(-MAX_HISTORY) : [];
+    this.stopClient();
+    if (adopted.length > 0) {
+      this.hostLog = adopted;
+      this.nextN = adopted[adopted.length - 1].n + 1;
+      this.save();
+    }
+    this.memberLog = [];
+    this.error = undefined;
+    this.epoch = crypto.randomUUID();
+    this.deps.emit({ type: 'reset' });
+    this.refreshStatus();
   }
 
   /** Routes `/dlsgm/chat/*` du salon de ce PC. */
@@ -369,6 +443,12 @@ export class LanChat {
       return true;
     }
     const name = sanitizeName(safeDecode(req.headers['x-dlsgm-name']), 'PC');
+
+    // Membre du salon d'un autre PC : ce PC n'en tient plus (ceux qui s'y connectent vont chez le vrai hôte).
+    if (this.client) {
+      json(res, 503, { error: tm("Ce PC n'héberge pas le salon.") });
+      return true;
+    }
 
     if (req.method === 'GET' && url.pathname === '/dlsgm/chat/stream') {
       if (this.subscribers.size >= MAX_SUBSCRIBERS) {
@@ -414,25 +494,19 @@ export class LanChat {
   // Membre (ce PC rejoint le salon d'un autre)
   // ---------------------------------------------------------------------
 
-  join(host: string, port: number): ChatStatus {
+  join(host: string, port: number, label?: string): ChatStatus {
     if (typeof host !== 'string' || !/^[a-zA-Z0-9.\-]{1,253}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(tm('Adresse invalide.'));
     this.stopClient();
+    // Ceux qui étaient dans le salon de ce PC le quittent : leur recherche les mènera au nouvel hôte.
+    for (const res of [...this.subscribers.keys()]) res.end();
+    this.subscribers.clear();
     this.error = undefined;
     this.memberLog = [];
+    this.connectedOnce = false;
     this.epoch = crypto.randomUUID();
-    this.client = { host, port, label: `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false };
+    this.client = { host, port, label: label ? sanitizeName(label, host) : `${host}:${port}`, req: null, timer: null, lastN: 0, stopped: false, failures: 0 };
     this.deps.emit({ type: 'reset' });
     this.connect(this.client);
-    this.refreshStatus();
-    return this.status();
-  }
-
-  leave(): ChatStatus {
-    this.stopClient();
-    this.error = undefined;
-    this.memberLog = [];
-    this.epoch = crypto.randomUUID();
-    this.deps.emit({ type: 'reset' });
     this.refreshStatus();
     return this.status();
   }
@@ -464,6 +538,8 @@ export class LanChat {
           return;
         }
         this.connected = true;
+        this.connectedOnce = true;
+        client.failures = 0;
         this.error = undefined;
         this.refreshStatus();
         let buffer = '';
@@ -489,16 +565,22 @@ export class LanChat {
   }
 
   private fail(client: Client, reason: string, retry: boolean): void {
-    if (client.stopped || this.client !== client) return;
+    // Une réessai est déjà programmé : cet échec est le même (erreur puis fermeture), à ne compter qu'une fois.
+    if (client.stopped || this.client !== client || client.timer) return;
     client.req?.destroy();
     client.req = null;
     this.connected = false;
     this.error = reason;
-    if (retry) {
-      if (client.timer) clearTimeout(client.timer);
-      client.timer = setTimeout(() => this.connect(client), RECONNECT_MS);
+    client.failures++;
+    if (retry && client.failures < MAX_FAILURES) {
+      client.timer = setTimeout(() => {
+        client.timer = null;
+        this.connect(client);
+      }, this.reconnectMs);
     } else {
-      this.stopClient();
+      // Salon perdu : on en prend la suite ; la recherche regroupera ensuite tout le monde sous un seul hôte.
+      this.becomeHost();
+      return;
     }
     this.refreshStatus();
   }

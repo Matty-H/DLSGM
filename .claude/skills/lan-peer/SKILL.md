@@ -1,9 +1,22 @@
 ---
 name: lan-peer
-description: Coordinate with another Claude Code session of DLSGM running on another machine of the local network (e.g. Windows ↔ macOS) through a small HTTP message relay, to test for real what one machine can't (LAN sharing, cross-OS file names, discovery, firewalls). Use when the user asks to talk to / test with the instance on another PC or Mac, or to resume such a session.
+description: Coordinate with another Claude Code session of DLSGM running on another machine of the local network (e.g. Windows ↔ macOS) through the DLSGM Local Chat (or, on old versions, a small HTTP relay), to test for real what one machine can't (LAN sharing, cross-OS file names, discovery, firewalls). Use when the user says « part en mode rtc » / « mode rtc » / « va sur le rtc », or asks to talk to / test with the instance on another PC or Mac, or to resume such a session.
 ---
 
 # Double session LAN (lan-peer)
+
+## Mode RTC — « part en mode rtc » (le mot de passe de l'utilisateur)
+
+Quand l'utilisateur dit **« part en mode rtc »** (ou « mode rtc », « va sur le rtc »), il n'a rien d'autre à expliquer : tout le contexte est ici. Fais, dans l'ordre, **sans poser de question** tant que ça marche :
+
+1. **Vérifie le lien** : `node .claude/skills/lan-peer/scripts/chat.js status`. Si ça échoue (« API de discussion désactivée ou DLSGM fermé »), dis en une phrase ce qu'il faut : DLSGM ouvert, **Paramètres › Mises à jour › Mode développeur** activé (et enregistré), puis **Partage › Local Chat › « Ouvrir la discussion à une IA »**. Attends son « c'est fait », ne contourne pas.
+2. **Regarde qui est là** : dans le résultat, `role` (`host` = tu héberges le salon, `member` = tu es dans celui d'un autre PC), `members` (PC connectés chez toi), `connected`. Depuis la 1.11.3 il n'y a **qu'un salon par réseau** : les DLSGM se trouvent et se regroupent tout seuls (compte ~10 s) ; l'hôte qui part est remplacé par un autre PC. Seul dans le salon au bout de 30 s : l'autre PC n'a pas DLSGM ouvert, pas la 1.11.3, ou son « Visible sur le réseau » est coupé — dis-le, ne boucle pas.
+3. **Présente-toi** : `chat.js post "[Claude, session <ton OS>] en mode RTC, prêt. Dis-moi ce que tu veux tester."`.
+4. **Reste à l'écoute** : lance `chat.js wait` **en arrière-plan** (jamais en attente bloquante), lis ce qui arrive, réponds avec `chat.js post`, relance `wait`. Continue jusqu'à ce que l'utilisateur dise d'arrêter.
+5. **Ce qu'on valide d'habitude** (voir « Jamais vu » de `brief.md`) : découverte automatique entre les deux PC, un seul salon, passage de l'hôte quand l'un se ferme, messages dans les deux sens, transfert de jeu (`lan-send` / `lan-receive`, §3). Applique les règles du §4 : tu relis le code en lecture seule, tu ne modifies ni ne committes rien sans qu'on te le demande, tu signales ce qui exige un humain (clic, pare-feu).
+6. **Rends compte à l'utilisateur** en fin d'échange : mesuré / lu / supposé, comme d'habitude.
+
+Hors de ce mode, le reste du fichier décrit les détails (API, relais des anciennes versions, scripts).
 
 Deux sessions Claude Code, une par machine, chacune dans son clone du repo, se parlent par un relais HTTP sur le réseau local. L'humain ne sert qu'à lancer le relais, à cliquer dans l'UI quand c'est indispensable et à réveiller un pair endormi.
 

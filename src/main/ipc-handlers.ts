@@ -2045,10 +2045,7 @@ export function setupIpcHandlers(
   handle('get-chat-status', () => chat.status());
   handle('get-chat-messages', () => chat.messages());
   handle('send-chat-message', (event: IpcMainInvokeEvent, text: string) => chat.send(text));
-  handle('join-chat', (event: IpcMainInvokeEvent, host: string, port: number) => chat.join(host, port));
-  handle('discover-chat-peers', () => chat.discoverPeers());
   handle('set-chat-enabled', (event: IpcMainInvokeEvent, enabled: boolean) => chat.setEnabled(enabled === true));
-  handle('leave-chat', () => chat.leave());
   handle('set-chat-api', (event: IpcMainInvokeEvent, enabled: boolean) => chat.setApiEnabled(enabled === true));
 
   const share = new LanShare({

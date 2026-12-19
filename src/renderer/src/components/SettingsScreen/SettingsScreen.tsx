@@ -1446,7 +1446,7 @@ export default function SettingsScreen({
           </SettingRow>
           <SettingRow
             label={t('Mode développeur')}
-            description={t("Fait apparaître des réglages réservés aux développeurs, par exemple l'accès d'une IA (Claude Code) à la discussion du réseau local. En le désactivant, ces réglages sont coupés.")}
+            description={t('Fait apparaître des réglages avancés réservés aux développeurs. En le désactivant, ils sont coupés.')}
           >
             <input
               type="checkbox"

@@ -1107,15 +1107,20 @@ export interface ChatMessage {
   text: string;
 }
 
-/** Salon d'un autre DLSGM trouvé sur le réseau local (découverte UDP de la discussion). */
+/** Autre DLSGM trouvé sur le réseau local (découverte UDP de la discussion). */
 export interface ChatPeer {
   name: string;
   host: string;
   port: number;
+  /** Identité de son exécution (départage deux salons). */
+  id: string;
+  role: 'host' | 'member';
+  /** S'il héberge : combien de PC sont connectés chez lui. */
+  members: number;
 }
 
 export interface ChatStatus {
-  /** `host` : ce PC sert son salon ; `member` : il a rejoint celui d'un autre ; `off` : salon coupé. */
+  /** Un seul salon par réseau : `host` : ce PC l'héberge ; `member` : il est dans celui d'un autre PC ; `off` : salon coupé. */
   role: 'off' | 'host' | 'member';
   /** Ce PC est visible sur le réseau (interrupteur de l'onglet Discussion). */
   enabled: boolean;
@@ -1641,10 +1646,7 @@ export interface ElectronAPI {
   getChatStatus(): Promise<ChatStatus>;
   getChatMessages(): Promise<ChatMessage[]>;
   sendChatMessage(text: string): Promise<void>;
-  joinChat(host: string, port: number): Promise<ChatStatus>;
-  discoverChatPeers(): Promise<ChatPeer[]>;
   setChatEnabled(enabled: boolean): Promise<ChatStatus>;
-  leaveChat(): Promise<ChatStatus>;
   /** Active ou coupe l'API locale de l'IA ; le jeton est écrit dans `lan-chat-api.json` (dossier de données). */
   setChatApi(enabled: boolean): Promise<ChatStatus>;
 
