@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { completeMissingCreators, fetchGameMetadata, lacksCreator, refetchGameMetadata, retryFailedThroughVpn, retryFetchGameMetadata, updateAllMetadata } from '../../src/renderer/src/lib/dataFetcher';
-import { EMPTY_DIRECT_TAG } from '../../src/shared/vpn';
+import { EMPTY_DIRECT_TAG, EMPTY_VPN_TAG } from '../../src/shared/vpn';
 
 let cache: Record<string, Record<string, unknown>>;
 let available: boolean;
@@ -22,6 +22,8 @@ function install() {
       if (id === 'RJ2') throw new Error('retirée');
       if (id === 'RJ5' && !options?.viaVpn) throw new Error(`Error invoking remote method 'fetch-game-metadata': Error: ${EMPTY_DIRECT_TAG}Aucune donnée product-info pour RJ5`);
       if (id === 'RJ7' && !options?.viaVpn) throw new Error(`${EMPTY_DIRECT_TAG}Aucune donnée product-info pour RJ7`);
+      if (id === 'RJ9') throw new Error(`${options?.viaVpn ? EMPTY_VPN_TAG : EMPTY_DIRECT_TAG}Aucune donnée product-info pour RJ9`);
+      if (id === 'RJ10') throw new Error(`${EMPTY_VPN_TAG}Aucune donnée product-info pour RJ10`);
       if (id === 'RJ8') throw new Error('Connexion à DLsite impossible');
       return { work_name: 'Trouvée' };
     }),
@@ -137,6 +139,72 @@ describe('fiches DLsite sans créateur', () => {
     await completeMissingCreators(['RJ000010']);
     expect(api.fetchGameMetadata).toHaveBeenCalledTimes(1);
     expect(cache.RJ000010).toEqual({ work_name: 'Vide', imagesComplete: true });
+  });
+});
+
+describe('drapeau « absente de DLsite » (réponse vide en direct ET par le VPN)', () => {
+  it('étiquette VPN : posé, message sans étiquette', async () => {
+    delete cache.RJ10;
+    await fetchGameMetadata('RJ10');
+    expect(cache.RJ10).toMatchObject({ fetchFailed: true, absentFromDlsite: true, error: 'Aucune donnée product-info pour RJ10' });
+  });
+
+  it('étiquette directe seule : pas de drapeau', async () => {
+    delete cache.RJ7;
+    await fetchGameMetadata('RJ7');
+    expect(cache.RJ7.absentFromDlsite).toBeUndefined();
+  });
+
+  it('direct vide puis VPN vide (reprise groupée) : posé', async () => {
+    delete cache.RJ9;
+    await retryFetchGameMetadata('RJ9');
+    expect(cache.RJ9).toMatchObject({ vpnOnly: true, absentFromDlsite: true });
+  });
+
+  it('ensuite, plus aucune reprise automatique ne la touche', async () => {
+    cache = { RJ9: { work_name: 'RJ9', fetchFailed: true, absentFromDlsite: true }, RJ11: { work_name: 'x', imagesComplete: false, absentFromDlsite: true } };
+    await retryFailedThroughVpn(['RJ9', 'RJ11']);
+    expect(api.fetchGameMetadata).not.toHaveBeenCalled();
+    expect(api.downloadGameImages).not.toHaveBeenCalled();
+  });
+
+  it('lacksCreator l’ignore, et le complément aussi', async () => {
+    expect(lacksCreator('RJ000010', { work_name: 'x', absentFromDlsite: true })).toBe(false);
+    cache = { RJ000010: { work_name: 'x', absentFromDlsite: true, imagesComplete: true } };
+    await completeMissingCreators(['RJ000010']);
+    expect(api.fetchGameMetadata).not.toHaveBeenCalled();
+  });
+
+  it('complément : VPN vide dès le premier appel (killswitch) : posé', async () => {
+    cache = { RJ000010: { work_name: 'x', imagesComplete: true } };
+    api.fetchGameMetadata.mockRejectedValueOnce(new Error(`${EMPTY_VPN_TAG}vide`));
+    await completeMissingCreators(['RJ000010']);
+    expect(cache.RJ000010.absentFromDlsite).toBe(true);
+  });
+
+  it('mise à jour groupée : rangée parmi les ignorées', async () => {
+    cache = { RJ7: { work_name: 'A', imagesComplete: true, absentFromDlsite: true } };
+    const result = await updateAllMetadata();
+    expect(result.skipped).toEqual(['RJ7']);
+    expect(api.fetchGameMetadata).not.toHaveBeenCalled();
+  });
+
+  it('mise à jour groupée : un VPN vide la pose', async () => {
+    cache = { RJ10: { work_name: 'A', imagesComplete: true } };
+    await updateAllMetadata();
+    expect(cache.RJ10.absentFromDlsite).toBe(true);
+  });
+
+  it('« Actualiser » reste permis et un succès retire le drapeau', async () => {
+    cache.RJ12 = { work_name: 'Ancienne', imagesComplete: true, absentFromDlsite: true };
+    await refetchGameMetadata('RJ12');
+    expect(cache.RJ12).toMatchObject({ work_name: 'Trouvée', absentFromDlsite: false });
+  });
+
+  it('« Actualiser » encore vide par le VPN : posé', async () => {
+    cache.RJ9 = { work_name: 'Ancienne', imagesComplete: true };
+    await expect(refetchGameMetadata('RJ9')).rejects.toThrow('Aucune donnée product-info pour RJ9');
+    expect(cache.RJ9.absentFromDlsite).toBe(true);
   });
 });
 

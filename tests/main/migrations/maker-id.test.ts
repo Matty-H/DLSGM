@@ -53,6 +53,12 @@ describe('reprise des données d’un ID de créateur', () => {
     expect(await cache.get('RJ123456')).not.toHaveProperty('vpnOnly', true);
   });
 
+  it('ne passe pas non plus le drapeau « absente de DLsite »', async () => {
+    await cache.set('RG12345', { ...oldEntry, absentFromDlsite: true });
+    await adoptMakerData('RG12345', 'RJ123456', deps);
+    expect(await cache.get('RJ123456')).not.toHaveProperty('absentFromDlsite', true);
+  });
+
   it('déplace fiche, images, copies de saves, dossier de travail et macros', async () => {
     await oldData();
     await adoptMakerData('RG12345', 'RJ123456', deps);

@@ -78,7 +78,7 @@ export async function scanGames(callbacks: ScanCallbacks = {}): Promise<ScanResu
   // mais l'appel de téléchargement d'images ayant levé une exception avant
   // que le flag ne soit enregistré) — sinon ces jeux restent bloqués sans
   // image pour toujours, invisibles à la fois du statut "échec" et de ce filtre.
-  const gamesNeedingImages = gameFolders.filter(gameId => cache[gameId] && !cache[gameId].needsFetch && cache[gameId].imagesComplete !== true);
+  const gamesNeedingImages = gameFolders.filter(gameId => cache[gameId] && !cache[gameId].needsFetch && !cache[gameId].absentFromDlsite && cache[gameId].imagesComplete !== true);
 
   // Un rappel qui échoue (rechargement de l'affichage) ne doit pas arrêter le
   // scan : les jeux suivants resteraient sans fiche jusqu'au prochain scan.

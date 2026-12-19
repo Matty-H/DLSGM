@@ -5,7 +5,7 @@ export const detectGameProblems = () => window.electronAPI.detectGameProblems();
 
 export interface ProblemGame {
   id: string;
-  data: { fetchFailed?: boolean; error?: string | null };
+  data: { fetchFailed?: boolean; error?: string | null; absentFromDlsite?: boolean };
 }
 
 /**
@@ -17,6 +17,7 @@ export function describeGameProblems(games: ProblemGame[], report: GameProblemsR
   const add = (gameId: string, line: string) => (result[gameId] ??= []).push(line);
 
   for (const { id, data } of games) {
+    if (data.absentFromDlsite) add(id, t('Fiche introuvable sur DLsite, même par le VPN : plus de récupération automatique. « Actualiser » reste possible.'));
     if (data.fetchFailed) add(id, data.error ? t('Fiche DLsite non récupérée : {error}', { error: data.error }) : t('Fiche DLsite non récupérée'));
   }
   if (!report) return result;

@@ -430,6 +430,7 @@
     "Fiche DLsite non récupérée": "DLsiteの情報を取得できませんでした",
     "Fiche DLsite non récupérée : {error}": "DLsiteの情報を取得できませんでした: {error}",
     "Fiche introuvable (restriction régionale ?) : {error}": "作品情報が見つかりません（地域制限？）：{error}",
+    "Fiche introuvable sur DLsite, même par le VPN : plus de récupération automatique. « Actualiser » reste possible.": "VPN経由でもDLsiteにページが見つかりません。自動取得は行いません。「更新」は引き続き使えます。",
     "Fiche non récupérée : {error}": "作品情報を取得できませんでした: {error}",
     "Fiches dont le dossier a disparu": "フォルダがなくなった作品",
     "Fiches en échec": "取得に失敗した作品",

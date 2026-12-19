@@ -242,6 +242,11 @@ export default function GameInfoDetails({
               {idCopied ? t('Copié') : gameId}
             </button>
           </div>
+          {gameData.absentFromDlsite && (
+            <p className="m-0 mt-2 text-[12px] text-text-secondary">
+              {t('Fiche introuvable sur DLsite, même par le VPN : plus de récupération automatique. « Actualiser » reste possible.')}
+            </p>
+          )}
         </div>
       </div>
 

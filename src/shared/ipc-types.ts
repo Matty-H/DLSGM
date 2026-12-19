@@ -1196,6 +1196,12 @@ export interface GameMetadata {
    * images), sans plus rien tenter en direct. Posé automatiquement, jamais retiré.
    */
   vpnOnly?: boolean;
+  /**
+   * DLsite répond « rien » pour cette fiche en direct ET par le VPN : plus aucun fetch automatique
+   * (scan, mise à jour groupée, images). « Actualiser » / « Réessayer » restent possibles et, en
+   * cas de succès, retirent le drapeau.
+   */
+  absentFromDlsite?: boolean;
   /** Fiche en échec reprise d'un ID de créateur : le prochain scan la récupère (migrations/maker-id.ts). */
   needsFetch?: boolean;
 

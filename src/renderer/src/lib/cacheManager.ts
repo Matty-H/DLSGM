@@ -49,15 +49,3 @@ export async function replaceCacheEntry(gameId: string, data: GameCacheEntry): P
     return false;
   }
 }
-
-/**
- * Supprime l'entrée `gameId` (ex: avant un nouveau fetch après échec).
- */
-export async function deleteCacheEntry(gameId: string): Promise<boolean> {
-  try {
-    return await window.electronAPI.deleteCacheEntry(gameId);
-  } catch (error) {
-    console.error(`Erreur lors de la suppression du cache pour ${gameId}:`, error);
-    return false;
-  }
-}

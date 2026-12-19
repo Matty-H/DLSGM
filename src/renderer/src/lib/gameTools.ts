@@ -1,4 +1,5 @@
 import type { GameToolsInfo, InstalledPatch, SandboxieStatus, SaveBackup } from '../../../shared/ipc-types';
+import { DEMOSAIC_DLLS, DEMOSAIC_IL2CPP_DLL } from '../../../shared/demosaic';
 import { msg, t, tr, uiLocale } from './i18n.js';
 /**
  * Outils par jeu (moteur, sauvegardes, patchs) : fines surcouches IPC, sans
@@ -72,17 +73,20 @@ export function canInstallDemosaic(info: GameToolsInfo): boolean {
 }
 
 /** Plugins de démosaïque (`label` et `hint` : clés, tr()), dans l'ordre à essayer. */
-export const DEMOSAIC_PLUGINS: { dll: string; label: string; hint: string }[] = [
-  { dll: 'DumbRendererDemosaic.dll', label: msg('Standard (à essayer en premier)'), hint: msg('Désactive les objets de mosaïque. Marche avec le plus de jeux.') },
-  { dll: 'CombinedMeshDemosaic.dll', label: msg('Maillages combinés'), hint: msg("Pour les jeux dont les mosaïques sont fondues dans d'autres maillages. À combiner avec Standard.") },
-  { dll: 'MaterialReplaceDemosaic.dll', label: msg('Live2D'), hint: msg('Pour certains jeux Live2D où les autres plugins font disparaître les parties.') },
-  { dll: 'DumbTypeDemosaic.dll', label: msg('Code du jeu'), hint: msg('Désactive les méthodes de mosaïque du code. Marche rarement, mais nécessaire pour certains jeux.') },
-  { dll: 'CubismModelDemosaic.dll', label: msg('Cubism'), hint: msg("Pour les jeux qui utilisent le framework Cubism, si Standard ne suffit pas.") }
-];
+// La liste des DLL (et leur ordre) vient de `shared/demosaic.ts`, que main valide aussi : ici, seuls les textes.
+const DEMOSAIC_TEXTS: Record<(typeof DEMOSAIC_DLLS)[number], { label: string; hint: string }> = {
+  'DumbRendererDemosaic.dll': { label: msg('Standard (à essayer en premier)'), hint: msg('Désactive les objets de mosaïque. Marche avec le plus de jeux.') },
+  'CombinedMeshDemosaic.dll': { label: msg('Maillages combinés'), hint: msg("Pour les jeux dont les mosaïques sont fondues dans d'autres maillages. À combiner avec Standard.") },
+  'MaterialReplaceDemosaic.dll': { label: msg('Live2D'), hint: msg('Pour certains jeux Live2D où les autres plugins font disparaître les parties.') },
+  'DumbTypeDemosaic.dll': { label: msg('Code du jeu'), hint: msg('Désactive les méthodes de mosaïque du code. Marche rarement, mais nécessaire pour certains jeux.') },
+  'CubismModelDemosaic.dll': { label: msg('Cubism'), hint: msg("Pour les jeux qui utilisent le framework Cubism, si Standard ne suffit pas.") }
+};
+
+export const DEMOSAIC_PLUGINS: { dll: string; label: string; hint: string }[] = DEMOSAIC_DLLS.map(dll => ({ dll, ...DEMOSAIC_TEXTS[dll] }));
 
 /** Le seul plugin des jeux IL2CPP. */
 const DEMOSAIC_IL2CPP = {
-  dll: 'DumbRendererDemosaic_Il2Cpp_net6.dll',
+  dll: DEMOSAIC_IL2CPP_DLL,
   label: msg('Standard IL2CPP'),
   hint: msg("Version IL2CPP du plugin Standard. Demande BepInEx 6 (IL2CPP) déjà installé dans le jeu : ajoute-le d'abord avec « Patch .zip… ».")
 };

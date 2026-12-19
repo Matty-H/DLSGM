@@ -430,6 +430,7 @@
     "Fiche DLsite non récupérée": "DLsite page not fetched",
     "Fiche DLsite non récupérée : {error}": "DLsite page not fetched: {error}",
     "Fiche introuvable (restriction régionale ?) : {error}": "Entry not found (region lock?): {error}",
+    "Fiche introuvable sur DLsite, même par le VPN : plus de récupération automatique. « Actualiser » reste possible.": "Page not found on DLsite, even through the VPN: no more automatic fetching. \"Refresh\" is still possible.",
     "Fiche non récupérée : {error}": "Store page not retrieved: {error}",
     "Fiches dont le dossier a disparu": "Entries whose folder is gone",
     "Fiches en échec": "Failed entries",

@@ -1,5 +1,5 @@
 import { isCustomId, isGameId, steamAppId } from '../../../shared/game-source';
-import { EMPTY_DIRECT_TAG } from '../../../shared/vpn';
+import { EMPTY_DIRECT_TAG, EMPTY_VPN_TAG } from '../../../shared/vpn';
 import { loadCache, replaceCacheEntry, updateCacheEntry } from './cacheManager.js';
 import type { GameCacheEntry } from './cacheManager.js';
 
@@ -18,10 +18,22 @@ import type { GameCacheEntry } from './cacheManager.js';
  */
 
 const ipcMessage = (error: unknown) =>
-  (error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(EMPTY_DIRECT_TAG, '');
+  (error as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').replace(EMPTY_DIRECT_TAG, '').replace(EMPTY_VPN_TAG, '');
 
 /** DLsite a laissé ce fetch direct sans réponse (œuvre réservée au Japon) : main l'a étiqueté. */
 const isEmptyDirect = (error: unknown): boolean => (error as Error)?.message?.includes(EMPTY_DIRECT_TAG) === true;
+
+/** DLsite a laissé sans réponse un fetch passé par le VPN : main l'a étiqueté. */
+export const isEmptyVpn = (error: unknown): boolean => (error as Error)?.message?.includes(EMPTY_VPN_TAG) === true;
+
+/**
+ * Note sur la fiche que DLsite n'a rien à en dire, même par le VPN : plus aucun fetch
+ * automatique ne la concerne (« Actualiser » et « Réessayer » restent possibles).
+ * Sans effet si la fiche n'existe pas.
+ */
+async function flagAbsent(gameId: string, error: unknown): Promise<void> {
+  if (isEmptyVpn(error)) await updateCacheEntry(gameId, { absentFromDlsite: true });
+}
 
 /**
  * Note sur la fiche qu'elle ne se récupère que par le VPN : main ne la tentera
@@ -33,7 +45,7 @@ async function flagVpnOnly(gameId: string, error: unknown): Promise<void> {
 
 /** La fiche sans ce qui décrit une tentative de récupération précédente. */
 function withoutFetchState(entry: GameCacheEntry): GameCacheEntry {
-  const { fetchFailed: _f, needsFetch: _n, error: _e, lastFetchAttempt: _l, failedThroughVpn: _v, ...rest } = entry;
+  const { fetchFailed: _f, needsFetch: _n, error: _e, lastFetchAttempt: _l, failedThroughVpn: _v, absentFromDlsite: _a, ...rest } = entry;
   return rest as GameCacheEntry;
 }
 
@@ -80,12 +92,15 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
     if (existingEntry && !existingEntry.fetchFailed) {
       console.warn(`Fiche existante conservée pour ${gameId} malgré l'erreur.`);
       await flagVpnOnly(gameId, error);
+      await flagAbsent(gameId, error);
       return false;
     }
     await replaceCacheEntry(gameId, {
       ...(existingEntry && withoutFetchState(existingEntry)),
       work_name: gameId,
       ...(isEmptyDirect(error) && { vpnOnly: true }),
+      // Un échec banal (réseau) d'un « Réessayer » ne fait pas oublier une absence déjà constatée.
+      ...((isEmptyVpn(error) || existingEntry?.absentFromDlsite) && { absentFromDlsite: true }),
       error: ipcMessage(error),
       fetchFailed: true,
       lastFetchAttempt: new Date().toISOString()
@@ -97,8 +112,9 @@ export async function fetchGameMetadata(gameId: string, onSaved?: () => void | P
 // Reprises simultanées par le VPN.
 const VPN_CONCURRENCY = 3;
 
-/** Fiche en échec, ou images incomplètes. */
-const isStuck = (entry: GameCacheEntry | undefined): boolean => Boolean(entry && (entry.fetchFailed || entry.imagesComplete !== true));
+/** Fiche en échec, ou images incomplètes (sauf une fiche absente de DLsite : plus rien d'automatique). */
+const isStuck = (entry: GameCacheEntry | undefined): boolean =>
+  Boolean(entry && !entry.absentFromDlsite && (entry.fetchFailed || entry.imagesComplete !== true));
 
 async function retryOneThroughVpn(gameId: string): Promise<void> {
   const entry = (await loadCache())[gameId];
@@ -112,6 +128,7 @@ async function retryOneThroughVpn(gameId: string): Promise<void> {
       metadata = data as GameCacheEntry;
     } catch (error) {
       await updateCacheEntry(gameId, { failedThroughVpn: true, error: ipcMessage(error), lastFetchAttempt: new Date().toISOString() });
+      await flagAbsent(gameId, error);
       return;
     }
   }
@@ -159,7 +176,7 @@ export async function retryFailedThroughVpn(
  */
 export function lacksCreator(gameId: string, entry: Partial<GameCacheEntry> | undefined): boolean {
   if (!entry || !isGameId(gameId) || steamAppId(gameId) !== null || isCustomId(gameId)) return false;
-  if (entry.fetchFailed || entry.needsFetch || isManuallyEdited(entry as GameCacheEntry)) return false;
+  if (entry.fetchFailed || entry.needsFetch || entry.absentFromDlsite || isManuallyEdited(entry as GameCacheEntry)) return false;
   return !entry.circle && !entry.brand && !entry.publisher && !entry.label;
 }
 
@@ -179,9 +196,14 @@ export async function completeMissingCreators(gameIds: string[], onChanged?: (ga
     for (let gameId = queue.shift(); gameId !== undefined; gameId = queue.shift()) {
       try {
         await updateEntryMetadata(gameId).catch(async error => {
+          // Réponse vide par le VPN dès le premier appel (mode `killswitch`) : absente.
+          await flagAbsent(gameId!, error);
           if (!isEmptyDirect(error)) throw error;
           await flagVpnOnly(gameId!, error);
-          return updateEntryMetadata(gameId!);
+          return updateEntryMetadata(gameId!).catch(async second => {
+            await flagAbsent(gameId!, second);
+            throw second;
+          });
         });
       } catch (error) {
         console.warn(`Fiche de ${gameId} non complétée :`, ipcMessage(error));
@@ -260,14 +282,18 @@ export async function refetchGameMetadata(gameId: string): Promise<boolean> {
   let viaVpn = false;
   const data = await window.electronAPI.fetchGameMetadata(gameId).catch(async error => {
     await flagVpnOnly(gameId, error);
-    if (!(await window.electronAPI.prepareVpnRetry())) throw new Error(ipcMessage(error));
+    await flagAbsent(gameId, error);
+    if (isEmptyVpn(error) || !(await window.electronAPI.prepareVpnRetry())) throw new Error(ipcMessage(error));
     viaVpn = true;
-    return window.electronAPI.fetchGameMetadata(gameId, { viaVpn });
+    return window.electronAPI.fetchGameMetadata(gameId, { viaVpn }).catch(async second => {
+      await flagAbsent(gameId, second);
+      throw second;
+    });
   });
 
   // imagesComplete à false d'abord : si l'app s'arrête pendant le
   // téléchargement, le scan suivant reprendra les images.
-  const saved = await updateCacheEntry(gameId, { ...keepKnownFields(gameId, data), fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false });
+  const saved = await updateCacheEntry(gameId, { ...keepKnownFields(gameId, data), fetchFailed: false, error: undefined, imagesComplete: false, manuallyEdited: false, absentFromDlsite: false });
   if (!saved) throw new Error(`Aucune fiche en cache pour ${gameId}.`);
 
   let imagesComplete = false;
@@ -325,7 +351,7 @@ export async function updateAllMetadata(
 
   const ids = Object.keys(cache).filter(gameId => {
     const entry = cache[gameId];
-    if (entry.fetchFailed || isManuallyEdited(entry)) {
+    if (entry.fetchFailed || entry.absentFromDlsite || isManuallyEdited(entry)) {
       result.skipped.push(gameId);
       return false;
     }
@@ -345,6 +371,7 @@ export async function updateAllMetadata(
         if (await updateEntryMetadata(gameId)) result.updated.push(gameId);
       } catch (error) {
         await flagVpnOnly(gameId, error);
+        await flagAbsent(gameId, error);
         result.failed.push({ gameId, error: ipcMessage(error) });
       }
       options.onProgress?.(++done, ids.length);
@@ -369,6 +396,7 @@ export async function updateAllMetadata(
       try {
         if (await updateEntryMetadata(failure.gameId, { viaVpn: true })) result.updated.push(failure.gameId);
       } catch (error) {
+        await flagAbsent(failure.gameId, error);
         result.failed.push({ gameId: failure.gameId, error: ipcMessage(error) });
       }
       options.onProgress?.(++done, total);
@@ -415,7 +443,7 @@ export async function resetAndRedownloadImages(): Promise<void> {
 
   const cache = await loadCache();
   for (const [gameId, metadata] of Object.entries(cache)) {
-    if (!metadata || metadata.fetchFailed) continue;
+    if (!metadata || metadata.fetchFailed || metadata.absentFromDlsite) continue;
     let imagesComplete = false;
     try {
       imagesComplete = await window.electronAPI.downloadGameImages(gameId, metadata);

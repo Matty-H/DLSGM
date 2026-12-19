@@ -19,6 +19,29 @@ export type VpnMode = (typeof VPN_MODES)[number];
 export const EMPTY_DIRECT_TAG = '[vpn-only] ';
 
 /**
+ * Même chose pour un fetch passé **par le VPN** (`viaVpn`, ou mode `killswitch`) resté sans
+ * réponse : la fiche est absente de DLsite en direct comme par le VPN. Le renderer pose alors
+ * `absentFromDlsite` : plus aucun fetch automatique.
+ */
+export const EMPTY_VPN_TAG = '[vpn-empty] ';
+
+/**
+ * Faut-il envoyer ce jeu par le VPN de son propre chef ? Seulement en mode « échec » (ailleurs le
+ * chemin est déjà choisi par le mode) : sur demande (`viaVpn`, reprise) ou fiche `vpnOnly`.
+ */
+export function shouldRouteThroughVpn(failureModeWithVpn: boolean, viaVpn: boolean | undefined, vpnOnly: boolean | undefined): boolean {
+  return failureModeWithVpn && (viaVpn === true || vpnOnly === true);
+}
+
+/**
+ * Cette requête de fetch passe-t-elle par le VPN ? `viaVpnDecided` (résultat de
+ * `shouldRouteThroughVpn`) ne compte qu'en mode « échec » ; en `killswitch` tout y passe ; en `off` jamais.
+ */
+export function fetchGoesThroughVpn(mode: VpnMode, viaVpnDecided: boolean): boolean {
+  return mode === 'killswitch' || (mode === 'failure' && viaVpnDecided);
+}
+
+/**
  * Mode effectif. Jamais choisi : un proxy déjà réglé servait à tout, sans
  * repli en direct (`killswitch`) ; sinon désactivé.
  */

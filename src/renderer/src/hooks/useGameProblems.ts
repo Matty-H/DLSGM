@@ -9,7 +9,7 @@ import type { GameProblemsReport } from '../../../shared/ipc-types';
 export function useGameProblems(games: { id: string; data: any }[], scanning: boolean, refreshKey: string) {
   const [report, setReport] = useState<GameProblemsReport | null>(null);
   // Ce qui, dans une fiche, change un constat.
-  const key = games.map(({ id, data }) => `${id},${data.fetchFailed},${data.imagesComplete},${data.imagesVersion},${data.executablePath},${data.category}`).join('|');
+  const key = games.map(({ id, data }) => `${id},${data.fetchFailed},${data.absentFromDlsite},${data.imagesComplete},${data.imagesVersion},${data.executablePath},${data.category}`).join('|');
 
   useEffect(() => {
     if (scanning) return;

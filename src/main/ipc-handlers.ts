@@ -27,7 +27,7 @@ import { isCustomId, isGameId, steamAppId } from '../shared/game-source';
 import { customWork } from './custom-game';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughConfiguredVpn, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
-import { EMPTY_DIRECT_TAG, resolveVpnMode } from '../shared/vpn';
+import { EMPTY_DIRECT_TAG, EMPTY_VPN_TAG, fetchGoesThroughVpn, resolveVpnMode, shouldRouteThroughVpn } from '../shared/vpn';
 import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, installDemosaic, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
 import { boxFileRoot, boxNameFor, deleteGameBox, ensureGameBox, findSandboxieDir, sandboxedCommand, sandboxedPathFor } from './sandboxie';
 import { createSaveBackup, deleteSaveBackup, listSaveBackups, restoreSaveBackup } from './save-backups';
@@ -209,7 +209,6 @@ function assertStoredId(gameId: unknown): asserts gameId is string {
   }
 }
 
-export { isInside };
 
 /** Vérification des mises à jour au démarrage, si l'option est active (Paramètres › Mises à jour). */
 export async function runStartupUpdateCheck(getWindow: () => BrowserWindow | null): Promise<void> {
@@ -2494,6 +2493,8 @@ export function setupIpcHandlers(
   });
 
   handle('install-auto-translator', async (event: IpcMainInvokeEvent, gameId: string, targetLanguage: string) => {
+    assertGameId(gameId);
+    if (runningGames.has(gameId)) throw new Error(tm("Le jeu est en cours d'exécution : ferme-le d'abord."));
     return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       await installAutoTranslator(info.gamePath, info.installRootAbs, info.engine, targetLanguage);
@@ -2502,6 +2503,8 @@ export function setupIpcHandlers(
   });
 
   handle('install-demosaic', async (event: IpcMainInvokeEvent, gameId: string, dll: string) => {
+    assertGameId(gameId);
+    if (runningGames.has(gameId)) throw new Error(tm("Le jeu est en cours d'exécution : ferme-le d'abord."));
     return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       await installDemosaic(info.gamePath, info.installRootAbs, info.engine, dll);
@@ -3122,7 +3125,7 @@ export function setupIpcHandlers(
   // Seulement en mode « échec » : ailleurs, le chemin est déjà choisi par le mode.
   const goesThroughVpn = async (gameId: string, viaVpn?: boolean): Promise<boolean> => {
     if (!vpnOnFailure()) return false;
-    return viaVpn === true || ((await cacheStore.get(gameId)) as { vpnOnly?: boolean } | undefined)?.vpnOnly === true;
+    return shouldRouteThroughVpn(true, viaVpn, ((await cacheStore.get(gameId)) as { vpnOnly?: boolean } | undefined)?.vpnOnly);
   };
 
   handle('fetch-game-metadata', async (event: IpcMainInvokeEvent, gameId: string, options?: { viaVpn?: boolean }) => {
@@ -3134,8 +3137,12 @@ export function setupIpcHandlers(
       await genreTranslations.learn(learned);
       return metadata;
     } catch (error) {
-      // Réponse vide obtenue en direct : le renderer en fera un `vpnOnly`. En `killswitch`, « direct » n'existe pas.
-      if (error instanceof NoProductInfoError && !viaVpn && vpnMode() !== 'killswitch') throw new Error(EMPTY_DIRECT_TAG + error.message);
+      if (error instanceof NoProductInfoError) {
+        // Réponse vide par le VPN (ou en `killswitch`, où tout y passe) : le renderer en fera un `absentFromDlsite`.
+        if (fetchGoesThroughVpn(vpnMode(), viaVpn)) throw new Error(EMPTY_VPN_TAG + error.message);
+        // Réponse vide obtenue en direct : le renderer en fera un `vpnOnly`.
+        throw new Error(EMPTY_DIRECT_TAG + error.message);
+      }
       throw error;
     }
   });
