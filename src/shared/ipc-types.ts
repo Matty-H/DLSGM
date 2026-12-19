@@ -156,9 +156,9 @@ export interface AppUpdateInfo {
   version: string;
   /** Exécutable portable : pas de mise à jour automatique, seulement un pop-up. */
   portable: boolean;
-  /** electron-updater peut télécharger et installer (installeur Windows uniquement : voir updater.ts). */
+  /** DLSGM peut télécharger et installer : installeur Windows (electron-updater) ou app macOS remplaçable (mac-update.ts). */
   selfUpdate: boolean;
-  /** Build packagée (et non `selfUpdate`, ex. macOS) vs. build de dev : seulement un pop-up dans les deux cas, mais le message diffère. */
+  /** Build packagée (et non `selfUpdate`, ex. mac lancé depuis le dmg) vs. build de dev : seulement un pop-up dans les deux cas, mais le message diffère. */
   packaged: boolean;
   /** Version refusée (« Ne pas installer » / « Ignorer cette version ») : plus proposée au démarrage. */
   skippedVersion: string | null;

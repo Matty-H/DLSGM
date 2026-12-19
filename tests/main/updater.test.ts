@@ -4,7 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeTempDir, removeTempDir } from '../helpers';
 
 const electron = vi.hoisted(() => ({
-  app: { isPackaged: true, getVersion: () => '1.1.0', userData: '', getPath: (_name: string) => electron.app.userData },
+  app: {
+    isPackaged: true,
+    getVersion: () => '1.1.0',
+    userData: '',
+    getPath: (_name: string) => electron.app.userData,
+    quit: vi.fn(),
+    once: vi.fn(),
+    removeListener: vi.fn()
+  },
   dialog: { showMessageBox: vi.fn() },
   net: { fetch: vi.fn() },
   shell: { openExternal: vi.fn() }
@@ -21,11 +29,19 @@ const updater = vi.hoisted(() => ({
 const childProcess = vi.hoisted(() => ({
   execFile: vi.fn()
 }));
+const macUpdate = vi.hoisted(() => ({
+  macSelfUpdateBundle: vi.fn((): string | null => null),
+  stageMacUpdate: vi.fn(),
+  scheduleMacInstall: vi.fn(),
+  discardStagedUpdate: vi.fn(),
+  macInstallerRunning: vi.fn(async () => false)
+}));
 
 vi.mock('electron', () => electron);
 vi.mock('electron-updater', () => updater);
 vi.mock('electron-log', () => ({ default: { transports: { file: {} }, error: vi.fn(), warn: vi.fn() } }));
 vi.mock('child_process', () => childProcess);
+vi.mock('../../src/main/mac-update', () => macUpdate);
 
 import { checkForUpdates, compareVersions, finishPendingInstall, isPortable, RELEASES_PAGE } from '../../src/main/updater';
 
@@ -44,6 +60,7 @@ beforeEach(() => {
   electron.app.isPackaged = true;
   electron.app.userData = makeTempDir();
   electron.dialog.showMessageBox.mockResolvedValue({ response: 0 });
+  macUpdate.macSelfUpdateBundle.mockReturnValue(null);
 });
 
 afterEach(() => removeTempDir(electron.app.userData));
@@ -102,7 +119,7 @@ describe('checkForUpdates — version portable', () => {
   });
 });
 
-describe('checkForUpdates — macOS (app non signée : pas de mise à jour automatique)', () => {
+describe('checkForUpdates — macOS', () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
@@ -111,7 +128,68 @@ describe('checkForUpdates — macOS (app non signée : pas de mise à jour autom
     Object.defineProperty(process, 'platform', platform);
   });
 
-  it("signale la nouvelle version sans passer par electron-updater et ouvre la page sur demande, comme la version portable", async () => {
+  const BUNDLE = '/Applications/DLSGM.app';
+  const staged = { bundle: BUNDLE, version: '1.2.0' };
+  const release = () => electron.net.fetch.mockResolvedValue(new Response(JSON.stringify({ tag_name: 'v1.2.0' })));
+  const replaceable = () => {
+    macUpdate.macSelfUpdateBundle.mockReturnValue(BUNDLE);
+    macUpdate.stageMacUpdate.mockImplementation(async (_b: string, _v: string, onProgress: (p: number) => void) => {
+      onProgress(50);
+      return staged;
+    });
+  };
+
+  it('app remplaçable : télécharge sans electron-updater, puis « maintenant » installe, quitte et relance', async () => {
+    release();
+    replaceable();
+    answer(0);
+    expect(await checkForUpdates({ manual: false, getWindow })).toEqual({ status: 'available', version: '1.2.0' });
+    expect(au.checkForUpdates).not.toHaveBeenCalled();
+    expect(au.downloadUpdate).not.toHaveBeenCalled();
+    expect(macUpdate.stageMacUpdate).toHaveBeenCalledWith(BUNDLE, '1.2.0', expect.any(Function));
+    expect(lastButtons()).toEqual(['Mettre à jour maintenant', 'Au redémarrage', 'Ne pas installer']);
+    expect(macUpdate.scheduleMacInstall).toHaveBeenCalledWith(staged, true);
+    expect(electron.app.quit).toHaveBeenCalled();
+    expect(JSON.parse(fs.readFileSync(pendingFile(), 'utf8'))).toEqual({ version: '1.2.0' });
+  });
+
+  it('« Au redémarrage » installe à la fermeture, sans relancer', async () => {
+    release();
+    replaceable();
+    answer(1);
+    await checkForUpdates({ manual: false, getWindow });
+    expect(macUpdate.scheduleMacInstall).not.toHaveBeenCalled();
+    expect(electron.app.quit).not.toHaveBeenCalled();
+    const [event, onQuit] = electron.app.once.mock.calls.at(-1) as [string, () => void];
+    expect(event).toBe('will-quit');
+    onQuit();
+    expect(macUpdate.scheduleMacInstall).toHaveBeenCalledWith(staged, false);
+  });
+
+  it('« Ne pas installer » supprime la version préparée et mémorise le refus', async () => {
+    release();
+    replaceable();
+    answer(2);
+    const onSkip = vi.fn();
+    await checkForUpdates({ manual: false, getWindow, onSkip });
+    expect(macUpdate.discardStagedUpdate).toHaveBeenCalledWith(BUNDLE);
+    expect(macUpdate.scheduleMacInstall).not.toHaveBeenCalled();
+    expect(electron.app.once).not.toHaveBeenCalled();
+    expect(onSkip).toHaveBeenCalledWith('1.2.0');
+    expect(fs.existsSync(pendingFile())).toBe(false);
+  });
+
+  it("un échec du téléchargement supprime ce qui a été préparé et s'affiche en manuel", async () => {
+    release();
+    replaceable();
+    macUpdate.stageMacUpdate.mockRejectedValue(new Error('Le fichier téléchargé est corrompu'));
+    expect(await checkForUpdates({ manual: true, getWindow })).toEqual({ status: 'available', version: '1.2.0' });
+    expect(macUpdate.discardStagedUpdate).toHaveBeenCalledWith(BUNDLE);
+    expect(macUpdate.scheduleMacInstall).not.toHaveBeenCalled();
+    expect(electron.dialog.showMessageBox.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'error', detail: 'Le fichier téléchargé est corrompu' });
+  });
+
+  it("app non remplaçable (dmg, lecture seule) : signale la nouvelle version et ouvre la page sur demande, comme la version portable", async () => {
     electron.net.fetch.mockResolvedValue(new Response(JSON.stringify({ tag_name: 'v1.2.0' })));
     answer(0);
     expect(await checkForUpdates({ manual: false, getWindow }))
@@ -230,6 +308,8 @@ describe('finishPendingInstall', () => {
     const installerRunning = vi.fn();
     expect(await finishPendingInstall({ installerRunning })).toBe(false);
     expect(installerRunning).not.toHaveBeenCalled();
+    // macOS : une version préparée et jamais installée est supprimée au démarrage.
+    expect(macUpdate.discardStagedUpdate).toHaveBeenCalled();
   });
 
   it("oublie une mise à jour déjà installée", async () => {

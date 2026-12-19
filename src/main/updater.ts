@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import type { AppUpdateInfo, UpdateCheckResult, UpdateDownloadProgress } from '../shared/ipc-types';
 import { tm } from './i18n';
+import { discardStagedUpdate, macInstallerRunning, macSelfUpdateBundle, scheduleMacInstall, stageMacUpdate, type StagedUpdate } from './mac-update';
 
 /**
  * Mises à jour via GitHub Releases (config `publish` d'electron-builder).
@@ -15,15 +16,17 @@ import { tm } from './i18n';
  *   l'utilisateur choisit : installer maintenant (l'app se ferme, s'installe
  *   en silence et se relance) ou au redémarrage (installation silencieuse
  *   quand il ferme DLSGM).
- * - Version portable, macOS et build de dev : pas de mise à jour automatique.
- *   macOS a le code pour (electron-updater sait appliquer un zip via
- *   Squirrel.Mac/ShipIt), mais DLSGM n'est pas signé avec un certificat Apple
- *   Developer ID payant, et ShipIt rejette alors systématiquement la mise à
- *   jour téléchargée (« Code signature ... did not pass validation », observé
- *   à chaque tentative, jamais un succès) : on ne tente donc jamais
- *   `autoUpdater.checkForUpdates()`/`quitAndInstall()` sur mac. Comme pour la
- *   version portable, on interroge juste l'API GitHub et on se contente d'un
- *   pop-up qui renvoie vers la page de téléchargement.
+ * - macOS : même parcours (téléchargement, puis maintenant / au redémarrage),
+ *   mais sans electron-updater : DLSGM n'est pas signé avec un certificat
+ *   Apple Developer ID payant, et Squirrel.Mac/ShipIt rejette alors toute
+ *   mise à jour (« Code signature ... did not pass validation », observé à
+ *   chaque tentative). On ne tente donc jamais `autoUpdater.checkForUpdates()`
+ *   sur mac : `mac-update.ts` télécharge le zip de la release et remplace
+ *   lui-même le bundle. Si l'app n'est pas remplaçable (lancée depuis le dmg,
+ *   dossier en lecture seule), pop-up vers la page de téléchargement.
+ * - Version portable et build de dev : pas de mise à jour automatique, on
+ *   interroge juste l'API GitHub et on se contente d'un pop-up qui renvoie
+ *   vers la page de téléchargement.
  */
 
 export const RELEASES_PAGE = 'https://github.com/Matty-H/DLSGM/releases/latest';
@@ -40,10 +43,14 @@ export function getAppUpdateInfo(skippedVersion: string | null = null): AppUpdat
     skippedVersion,
     version: app.getVersion(),
     portable,
-    // Windows uniquement : voir la note en tête de fichier pour macOS.
-    selfUpdate: app.isPackaged && !portable && process.platform === 'win32',
+    // Installeur Windows, ou app macOS remplaçable (voir la note en tête de fichier).
+    selfUpdate: windowsSelfUpdate(portable) || macSelfUpdateBundle() !== null,
     packaged: app.isPackaged
   };
+}
+
+function windowsSelfUpdate(portable = isPortable()): boolean {
+  return app.isPackaged && !portable && process.platform === 'win32';
 }
 
 /**
@@ -143,6 +150,7 @@ function clearPendingInstall(): void {
 
 /** Installeur de mise à jour en cours d'exécution (lancé depuis le cache d'electron-updater). */
 function updateInstallerRunning(): Promise<boolean> {
+  if (process.platform === 'darwin') return macInstallerRunning();
   if (process.platform !== 'win32') return Promise.resolve(false);
   const script = "@(Get-Process | Where-Object { $_.Path -like '*\\dlsgm-updater\\pending\\*' }).Count";
   return new Promise(resolve => {
@@ -167,15 +175,17 @@ export interface PendingInstallDeps {
  */
 export async function finishPendingInstall(deps: PendingInstallDeps = {}): Promise<boolean> {
   const version = readPendingInstall();
-  if (!version) return false;
-  if (compareVersions(version, app.getVersion()) <= 0) {
-    clearPendingInstall(); // déjà installée
+  if (!version || compareVersions(version, app.getVersion()) <= 0) {
+    if (version) clearPendingInstall(); // déjà installée
+    // macOS : une version préparée mais jamais installée (refus, plantage) ne sert plus.
+    discardStagedUpdate();
     return false;
   }
   const installerRunning = deps.installerRunning ?? updateInstallerRunning;
   if (!(await installerRunning())) {
     // Rien en cours (installation pas lancée ou échouée) : la vérification habituelle la reproposera.
     clearPendingInstall();
+    discardStagedUpdate();
     return false;
   }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
@@ -206,17 +216,30 @@ export async function finishPendingInstall(deps: PendingInstallDeps = {}): Promi
  * Télécharge la mise à jour (barre de progression dans l'interface), puis
  * demande : maintenant, ou au redémarrage (à la fermeture de DLSGM).
  */
-async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, version: string, onSkip: (version: string) => void): Promise<void> {
+async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, version: string, onSkip: (version: string) => void, macBundle: string | null): Promise<void> {
   const onProgress = (progress: { percent: number }) => reportProgress(getWindow, { version, percent: progress.percent });
-  // Un refus précédent (« Ne pas installer ») a coupé l'installation à la fermeture.
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('download-progress', onProgress);
+  let staged: StagedUpdate | null = null;
   reportProgress(getWindow, { version, percent: 0 });
-  try {
-    await autoUpdater.downloadUpdate();
-  } finally {
-    autoUpdater.removeListener('download-progress', onProgress);
-    reportProgress(getWindow, null);
+  if (macBundle) {
+    cancelMacInstallOnQuit();
+    try {
+      staged = await stageMacUpdate(macBundle, version, percent => onProgress({ percent }));
+    } catch (error) {
+      discardStagedUpdate(macBundle);
+      throw error;
+    } finally {
+      reportProgress(getWindow, null);
+    }
+  } else {
+    // Un refus précédent (« Ne pas installer ») a coupé l'installation à la fermeture.
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on('download-progress', onProgress);
+    try {
+      await autoUpdater.downloadUpdate();
+    } finally {
+      autoUpdater.removeListener('download-progress', onProgress);
+      reportProgress(getWindow, null);
+    }
   }
   // Notée dans les deux cas : un DLSGM relancé pendant l'installation attendra sa fin.
   writePendingInstall(version);
@@ -232,17 +255,44 @@ async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, ve
   });
   if (choice === 2) {
     // Refus : rien ne s'installe à la fermeture, et cette version n'est plus proposée au démarrage.
-    autoUpdater.autoInstallOnAppQuit = false;
+    if (staged) discardStagedUpdate(staged.bundle);
+    else autoUpdater.autoInstallOnAppQuit = false;
     clearPendingInstall();
     onSkip(version);
+    return;
+  }
+  if (staged) {
+    // macOS : le script attend la fin de ce processus pour échanger les bundles.
+    if (choice === 0) {
+      scheduleMacInstall(staged, true);
+      app.quit();
+    } else {
+      installMacOnQuit(staged);
+    }
     return;
   }
   // Installation silencieuse (/S) puis relance : sans ces arguments,
   // electron-updater ouvre l'assistant de l'installeur NSIS, comme une
   // première installation. « Au redémarrage » installe aussi en silence, à
-  // la fermeture (autoInstallOnAppQuit). Toujours Windows ici : voir
-  // `getAppUpdateInfo` pour pourquoi macOS ne passe jamais par ce chemin.
+  // la fermeture (autoInstallOnAppQuit).
   if (choice === 0) autoUpdater.quitAndInstall(true, true);
+}
+
+// macOS, « Au redémarrage » : l'échange des bundles est lancé à la fermeture.
+let macInstallOnQuit: (() => void) | null = null;
+
+function installMacOnQuit(staged: StagedUpdate): void {
+  cancelMacInstallOnQuit();
+  macInstallOnQuit = () => {
+    macInstallOnQuit = null;
+    scheduleMacInstall(staged, false);
+  };
+  app.once('will-quit', macInstallOnQuit);
+}
+
+function cancelMacInstallOnQuit(): void {
+  if (macInstallOnQuit) app.removeListener('will-quit', macInstallOnQuit);
+  macInstallOnQuit = null;
 }
 
 export interface CheckOptions {
@@ -265,9 +315,10 @@ export async function checkForUpdates({ manual, getWindow, skippedVersion, onSki
   checking = true;
   const current = app.getVersion();
   const { selfUpdate } = getAppUpdateInfo();
+  const macBundle = selfUpdate ? macSelfUpdateBundle() : null;
   try {
     let latest: string;
-    if (selfUpdate) {
+    if (selfUpdate && !macBundle) {
       configure();
       const result = await autoUpdater.checkForUpdates();
       latest = result?.isUpdateAvailable ? result.updateInfo.version : current;
@@ -307,7 +358,7 @@ export async function checkForUpdates({ manual, getWindow, skippedVersion, onSki
       return { status: 'available', version: latest };
     }
 
-    await downloadAndOfferInstall(getWindow, latest, onSkip).catch(async (error: unknown) => {
+    await downloadAndOfferInstall(getWindow, latest, onSkip, macBundle).catch(async (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       log.error('Téléchargement de la mise à jour impossible :', message);
       // Au démarrage, un échec réseau reste dans le journal : rien n'a été demandé.
