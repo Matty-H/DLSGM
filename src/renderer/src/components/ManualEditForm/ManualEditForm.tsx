@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { Plus, RefreshCw, X } from 'lucide-react';
 import ImageManager, { type DraftImage } from '../ImageManager/ImageManager';
 import Select from '../Select/Select';
 import { categoryLabel, categoryMap } from '../../lib/metadataManager.js';
@@ -69,6 +69,13 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
     [allGenres, genres]
   );
   const genresRef = useRef<HTMLDivElement>(null);
+  // Jeu Custom : un genre qui n'existe pas encore dans la bibliothèque se saisit à la main.
+  const [newGenre, setNewGenre] = useState('');
+  const addNewGenre = () => {
+    const genre = newGenre.trim().replace(/\s+/g, ' ');
+    if (genre && !genres.includes(genre)) setGenres(prev => [...prev, genre]);
+    setNewGenre('');
+  };
 
   // Le bouton retiré disparaît : le focus passe au genre suivant (ou au
   // champ d'ajout), sinon il retomberait sur <body> et la navigation
@@ -266,6 +273,28 @@ export default function ManualEditForm({ gameId, gameData, getWorkImageSrc, getS
             disabled={genreOptions.length === 0}
             searchable
           />
+          {custom && (
+            <div className="flex gap-2">
+              <input
+                value={newGenre}
+                onChange={e => setNewGenre(e.target.value)}
+                onKeyDown={e => {
+                  // Entrée ajoute le genre ; elle n'enregistre pas tout le formulaire.
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    addNewGenre();
+                  }
+                }}
+                maxLength={60}
+                placeholder={t('Saisir un nouveau genre…')}
+                aria-label={t('Saisir un nouveau genre')}
+                className={`flex-1 ${inputClass}`}
+              />
+              <button type="button" onClick={addNewGenre} disabled={!newGenre.trim()} aria-label={t('Ajouter ce genre')} className="btn btn-icon">
+                <Plus size={17} strokeWidth={2.5} />
+              </button>
+            </div>
+          )}
         </div>
         <div className="col-span-2 flex flex-col gap-2">
           <label className={labelClass}>{t('Résumé')}</label>
