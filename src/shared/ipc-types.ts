@@ -1299,7 +1299,7 @@ export interface InstalledPatch {
   id: string;
   name: string;
   /** debug : script du mode debug Ren'Py (voir game-tools.ts). */
-  kind: 'auto-translator' | 'custom' | 'debug';
+  kind: 'auto-translator' | 'custom' | 'debug' | 'demosaic';
   installedAt: string;
   /** Fichiers ajoutés, relatifs au dossier du jeu (supprimés à la désinstallation). */
   added: string[];
@@ -1426,6 +1426,8 @@ export interface ElectronAPI {
   /** Ouvre l'emplacement de sauvegarde n° `index` de getGameToolsInfo (jamais un chemin libre). */
   openSaveLocation(gameId: string, index: number): Promise<boolean>;
   installAutoTranslator(gameId: string, targetLanguage: string): Promise<GameToolsInfo>;
+  /** Installe un plugin de démosaïque (nom de .dll de `shared/demosaic.ts`) sur un jeu Unity Mono. */
+  installDemosaic(gameId: string, dll: string): Promise<GameToolsInfo>;
   /** Ouvre un sélecteur (.zip ou dossier) puis applique le patch ; null si annulé. */
   applyUserPatch(gameId: string, source: 'zip' | 'folder'): Promise<GameToolsInfo | null>;
   uninstallLastPatch(gameId: string): Promise<GameToolsInfo>;

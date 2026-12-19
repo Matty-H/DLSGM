@@ -1,6 +1,5 @@
 import type { GameToolsInfo, InstalledPatch, SandboxieStatus, SaveBackup } from '../../../shared/ipc-types';
 import { msg, t, tr, uiLocale } from './i18n.js';
-
 /**
  * Outils par jeu (moteur, sauvegardes, patchs) : fines surcouches IPC, sans
  * DOM. Les erreurs sont propagées telles quelles, à charge du composant de
@@ -67,6 +66,34 @@ export function canInstallAutoTranslator(info: GameToolsInfo): boolean {
   );
 }
 
+/** Le démosaïque s'applique aux jeux Unity (Mono : BepInEx 5 ; IL2CPP : BepInEx 6 déjà dans le jeu). */
+export function canInstallDemosaic(info: GameToolsInfo): boolean {
+  return info.engine.engine === 'unity' && info.engine.unityBackend !== null;
+}
+
+/** Plugins de démosaïque (`label` et `hint` : clés, tr()), dans l'ordre à essayer. */
+export const DEMOSAIC_PLUGINS: { dll: string; label: string; hint: string }[] = [
+  { dll: 'DumbRendererDemosaic.dll', label: msg('Standard (à essayer en premier)'), hint: msg('Désactive les objets de mosaïque. Marche avec le plus de jeux.') },
+  { dll: 'CombinedMeshDemosaic.dll', label: msg('Maillages combinés'), hint: msg("Pour les jeux dont les mosaïques sont fondues dans d'autres maillages. À combiner avec Standard.") },
+  { dll: 'MaterialReplaceDemosaic.dll', label: msg('Live2D'), hint: msg('Pour certains jeux Live2D où les autres plugins font disparaître les parties.') },
+  { dll: 'DumbTypeDemosaic.dll', label: msg('Code du jeu'), hint: msg('Désactive les méthodes de mosaïque du code. Marche rarement, mais nécessaire pour certains jeux.') },
+  { dll: 'CubismModelDemosaic.dll', label: msg('Cubism'), hint: msg("Pour les jeux qui utilisent le framework Cubism, si Standard ne suffit pas.") }
+];
+
+/** Le seul plugin des jeux IL2CPP. */
+const DEMOSAIC_IL2CPP = {
+  dll: 'DumbRendererDemosaic_Il2Cpp_net6.dll',
+  label: msg('Standard IL2CPP'),
+  hint: msg("Version IL2CPP du plugin Standard. Demande BepInEx 6 (IL2CPP) déjà installé dans le jeu : ajoute-le d'abord avec « Patch .zip… ».")
+};
+
+/** Plugins de démosaïque pas encore installés sur ce jeu. */
+export function availableDemosaicPlugins(info: GameToolsInfo): typeof DEMOSAIC_PLUGINS {
+  const installed = new Set(info.patches.filter(p => p.kind === 'demosaic').flatMap(p => p.added.map(rel => rel.split(/[\\/]/).pop())));
+  const candidates = info.engine.unityBackend === 'il2cpp' ? [DEMOSAIC_IL2CPP] : DEMOSAIC_PLUGINS;
+  return candidates.filter(p => !installed.has(p.dll));
+}
+
 /** Ligne de détail du moteur (ex: "Mono · 2021.3.16f1 · x64"). */
 export function describeEngine(info: GameToolsInfo): string {
   const { engine } = info;
@@ -86,6 +113,7 @@ export function ipcErrorMessage(error: unknown): string {
 export const getGameToolsInfo = (gameId: string) => window.electronAPI.getGameToolsInfo(gameId);
 export const openSaveLocation = (gameId: string, index: number) => window.electronAPI.openSaveLocation(gameId, index);
 export const installAutoTranslator = (gameId: string, language: string) => window.electronAPI.installAutoTranslator(gameId, language);
+export const installDemosaic = (gameId: string, dll: string) => window.electronAPI.installDemosaic(gameId, dll);
 export const applyUserPatch = (gameId: string, source: 'zip' | 'folder') => window.electronAPI.applyUserPatch(gameId, source);
 export const uninstallLastPatch = (gameId: string) => window.electronAPI.uninstallLastPatch(gameId);
 export const listSaveBackups = (gameId: string) => window.electronAPI.listSaveBackups(gameId);

@@ -28,7 +28,7 @@ import { customWork } from './custom-game';
 import { GenreTranslations, KNOWN_GENRE_TRANSLATIONS } from './genre-translations';
 import { appFetch, applyNetwork, dlsiteFetch, protectProxySettings, testDlsiteConnection, throughConfiguredVpn, throughVpn, vpnMode, vpnOnFailure, withVpnFallback } from './dlsite-net';
 import { EMPTY_DIRECT_TAG, resolveVpnMode } from '../shared/vpn';
-import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
+import { detectEngine, findRpgMakerWebRoot, findSaveLocations, readPeArch, readPatches, applyUserPatch, installAutoTranslator, installDemosaic, uninstallLastPatch, findDebugPatch, installRenpyDebug, uninstallPatch, type SaveSource } from './game-tools';
 import { boxFileRoot, boxNameFor, deleteGameBox, ensureGameBox, findSandboxieDir, sandboxedCommand, sandboxedPathFor } from './sandboxie';
 import { createSaveBackup, deleteSaveBackup, listSaveBackups, restoreSaveBackup } from './save-backups';
 import { ARCHIVE_EXTENSIONS, ArchivePasswordError, archiveVolumes, extractWith7z, importArchive, removeStaleImports, selectArchives } from './archive-import';
@@ -2497,6 +2497,14 @@ export function setupIpcHandlers(
     return gameLocks.run(gameId, async () => {
       const info = await getGameToolsInfo(gameId);
       await installAutoTranslator(info.gamePath, info.installRootAbs, info.engine, targetLanguage);
+      return publicToolsInfo(await getGameToolsInfo(gameId));
+    });
+  });
+
+  handle('install-demosaic', async (event: IpcMainInvokeEvent, gameId: string, dll: string) => {
+    return gameLocks.run(gameId, async () => {
+      const info = await getGameToolsInfo(gameId);
+      await installDemosaic(info.gamePath, info.installRootAbs, info.engine, dll);
       return publicToolsInfo(await getGameToolsInfo(gameId));
     });
   });

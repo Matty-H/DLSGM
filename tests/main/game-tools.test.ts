@@ -8,7 +8,7 @@ vi.mock('electron', () => ({
   app: { getPath: (name: string) => path.join(electron.root, 'system', name) }
 }));
 
-import { applyUserPatch, detectEngine, fetchWithRetry, findSaveLocations, readPatches, uninstallLastPatch } from '../../src/main/game-tools';
+import { applyUserPatch, detectEngine, fetchWithRetry, findSaveLocations, installDemosaic, readPatches, uninstallLastPatch } from '../../src/main/game-tools';
 
 let game: string;
 
@@ -122,6 +122,27 @@ describe('manifeste de patchs venu d’ailleurs (LAN, archive)', () => {
   const library = () => path.dirname(game);
   const writeManifest = (patches: unknown[]) => writeTree(game, { '.dlsgm/patches.json': JSON.stringify({ patches }) });
   const patch = (fields: Record<string, unknown>) => ({ id: '1700000000000', name: 'Uncensor', kind: 'custom', installedAt: '', added: [], overwritten: [], ...fields });
+
+  it('refuse un plugin de démosaïque hors liste, avant tout téléchargement', async () => {
+    const info = { engine: 'unity', label: 'Unity', unityBackend: 'mono', arch: 'x64' } as Parameters<typeof installDemosaic>[2];
+    await expect(installDemosaic(game, game, info, '../../evil.dll')).rejects.toThrow();
+    expect(listTree(game)).toEqual([]);
+  });
+
+  it('refuse un plugin Mono sur un jeu IL2CPP, et un jeu IL2CPP sans BepInEx 6', async () => {
+    const il2cpp = { engine: 'unity', label: 'Unity', unityBackend: 'il2cpp', arch: 'x64' } as Parameters<typeof installDemosaic>[2];
+    await expect(installDemosaic(game, game, il2cpp, 'DumbRendererDemosaic.dll')).rejects.toThrow();
+    await expect(installDemosaic(game, game, il2cpp, 'DumbRendererDemosaic_Il2Cpp_net6.dll')).rejects.toThrow();
+    expect(listTree(game)).toEqual([]);
+  });
+
+  it('reconnaît un patch de démosaïque et le désinstalle avec BepInEx', () => {
+    writeTree(game, { 'Game.exe': 'exe', 'winhttp.dll': 'doorstop', 'BepInEx/plugins/UniversalUnityDemosaics/ShaderReplaceDemosaic.dll': 'dll' });
+    writeManifest([patch({ kind: 'demosaic', added: ['winhttp.dll', 'BepInEx/plugins/UniversalUnityDemosaics/ShaderReplaceDemosaic.dll'] })]);
+    expect(readPatches(game).map(p => p.kind)).toEqual(['demosaic']);
+    uninstallLastPatch(game);
+    expect(listTree(game).filter(f => !f.startsWith('.dlsgm/'))).toEqual(['Game.exe']);
+  });
 
   it('ignore un patch qui supprimerait un fichier hors du jeu', () => {
     writeTree(library(), { 'precious.txt': 'data' });

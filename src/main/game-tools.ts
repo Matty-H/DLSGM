@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { extractZip } from './zip-extract';
 import type { EngineInfo, GameEngine, InstalledPatch, SaveLocation } from '../shared/ipc-types';
 import { tm } from './i18n';
+import { DEMOSAIC_IL2CPP_DLL, isDemosaicDll } from '../shared/demosaic';
 import { registryKeyExists, unityRegistryKey } from './registry-saves';
 
 /**
@@ -25,6 +26,7 @@ import { registryKeyExists, unityRegistryKey } from './registry-saves';
 // SHA-256 (relevé sur les releases GitHub officielles, champ `digest`).
 const BEPINEX_VERSION = '5.4.23.5';
 const XUNITY_VERSION = '5.6.2';
+const DEMOSAIC_VERSION = '1.7';
 const DOWNLOADS: Record<string, { url: string; sha256: string }> = {
   'bepinex-x64': {
     url: `https://github.com/BepInEx/BepInEx/releases/download/v${BEPINEX_VERSION}/BepInEx_win_x64_${BEPINEX_VERSION}.zip`,
@@ -37,6 +39,16 @@ const DOWNLOADS: Record<string, { url: string; sha256: string }> = {
   'xunity-bepinex': {
     url: `https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v${XUNITY_VERSION}/XUnity.AutoTranslator-BepInEx-${XUNITY_VERSION}.zip`,
     sha256: '836a4066b9369b0d23dc1b0ef6336ad7fe7ae16880931259ec4d157aff7a81c0'
+  },
+  // Plugins BepInEx 5 (Mono) de ManlyMarco, GPL-3.0 : DLL à la racine de l'archive.
+  'demosaic': {
+    url: `https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/download/v${DEMOSAIC_VERSION}/UniversalUnityDemosaics_BepInEx5_v${DEMOSAIC_VERSION}.zip`,
+    sha256: 'b1bf1c575659de330a75083dbd4297e54b362caf492abe38da53b43e86010d3d'
+  },
+  // Même projet, pour BepInEx 6 IL2CPP (builds be récents, .NET 6).
+  'demosaic-il2cpp': {
+    url: `https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/download/v${DEMOSAIC_VERSION}/UniversalUnityDemosaics_BepInEx6_IL2CPP_net6_v${DEMOSAIC_VERSION}.zip`,
+    sha256: '1b3d3ba2cdad12dbfc3a12b6cc041e1c0e0cd017e5675cb336558809d1a12b1e'
   }
 };
 
@@ -351,7 +363,7 @@ function isSafePatch(gameDir: string, value: unknown): value is InstalledPatch {
   const patch = value as Partial<InstalledPatch>;
   return typeof patch.id === 'string' && PATCH_ID.test(patch.id)
     && typeof patch.name === 'string'
-    && (patch.kind === 'auto-translator' || patch.kind === 'custom' || patch.kind === 'debug')
+    && (patch.kind === 'auto-translator' || patch.kind === 'custom' || patch.kind === 'debug' || patch.kind === 'demosaic')
     && Array.isArray(patch.added) && patch.added.every(rel => isPatchFile(gameDir, rel))
     && Array.isArray(patch.overwritten) && patch.overwritten.every(rel => isPatchFile(gameDir, rel));
 }
@@ -675,6 +687,56 @@ export async function installAutoTranslator(
     return applyPatchFromDirectory(gameDir, installRoot, tempDir, {
       name: `BepInEx ${BEPINEX_VERSION} + XUnity.AutoTranslator ${XUNITY_VERSION} (→ ${targetLanguage})`,
       kind: 'auto-translator'
+    });
+  });
+}
+
+/**
+ * Installe UN plugin de démosaïque (BepInEx 5, voir `shared/demosaic.ts`) sur
+ * un jeu Unity Mono, comme un patch réversible : on en essaie un, puis on le
+ * retire pour en essayer un autre, ou on en combine. Si BepInEx est absent,
+ * il est ajouté au même patch ; s'il est déjà là (DLSGM ou à la main), seul
+ * le .dll est copié dans `BepInEx/plugins/`.
+ */
+export async function installDemosaic(gameDir: string, installRoot: string, info: EngineInfo, dll: string): Promise<InstalledPatch> {
+  if (!isDemosaicDll(dll)) throw new Error(tm('Plugin de démosaïque inconnu : {name}', { name: String(dll) }));
+  if (process.platform !== 'win32') throw new Error(tm('Installation automatique disponible sous Windows uniquement.'));
+  if (info.engine !== 'unity') throw new Error(tm("BepInEx ne s'applique qu'aux jeux Unity (moteur détecté : {engine}).", { engine: info.label }));
+  const il2cpp = info.unityBackend === 'il2cpp';
+  if (il2cpp !== (dll === DEMOSAIC_IL2CPP_DLL)) throw new Error(tm('Ce plugin ne convient pas à ce jeu (Mono et IL2CPP ont chacun le leur).'));
+  if (readPatches(gameDir).some(p => p.kind === 'demosaic' && p.added.some(rel => path.basename(rel) === dll))) {
+    throw new Error(tm('Ce plugin de démosaïque est déjà installé.'));
+  }
+  // IL2CPP : BepInEx 6 n'est pas fourni par DLSGM (pas de version stable), il doit déjà être dans le jeu.
+  if (il2cpp && !exists(path.join(installRoot, 'BepInEx', 'core', 'BepInEx.Unity.IL2CPP.dll'))) {
+    throw new Error(tm("Jeu Unity IL2CPP : installe d'abord BepInEx 6 (IL2CPP, build be) dans le jeu avec « Patch .zip… », puis relance le démosaïque."));
+  }
+  const hasBepInEx = exists(path.join(installRoot, 'BepInEx', 'core'));
+  if (!hasBepInEx && !info.arch) {
+    throw new Error(tm("Architecture de l'exécutable inconnue (x64/x86) : impossible de choisir la bonne version de BepInEx."));
+  }
+
+  const demosaicZip = await getVerifiedDownload(il2cpp ? 'demosaic-il2cpp' : 'demosaic');
+  const bepinexZip = hasBepInEx ? null : await getVerifiedDownload(info.arch === 'x64' ? 'bepinex-x64' : 'bepinex-x86');
+
+  return withTempDir(async tempDir => {
+    if (bepinexZip) await extractZip(bepinexZip, tempDir);
+    // Archive entière extraite à part (hors du patch) : seul le .dll choisi est copié.
+    const extracted = fs.mkdtempSync(path.join(app.getPath('temp'), 'dlsgm-demosaic-'));
+    try {
+      await extractZip(demosaicZip, extracted);
+      const source = path.join(extracted, dll);
+      if (!exists(source)) throw new Error(tm("{name} est introuvable dans l'archive téléchargée.", { name: dll }));
+      const pluginsDir = path.join(tempDir, 'BepInEx', 'plugins');
+      fs.mkdirSync(pluginsDir, { recursive: true });
+      fs.copyFileSync(source, path.join(pluginsDir, dll));
+    } finally {
+      fs.rmSync(extracted, { recursive: true, force: true });
+    }
+    const name = `${path.basename(dll, '.dll')} ${DEMOSAIC_VERSION}`;
+    return applyPatchFromDirectory(gameDir, installRoot, tempDir, {
+      name: hasBepInEx ? name : `BepInEx ${BEPINEX_VERSION} + ${name}`,
+      kind: 'demosaic'
     });
   });
 }

@@ -75,6 +75,7 @@ const electronAPI: ElectronAPI = {
   getGameToolsInfo: (gameId) => ipcRenderer.invoke('get-game-tools-info', gameId),
   openSaveLocation: (gameId, index) => ipcRenderer.invoke('open-save-location', gameId, index),
   installAutoTranslator: (gameId, targetLanguage) => ipcRenderer.invoke('install-auto-translator', gameId, targetLanguage),
+  installDemosaic: (gameId, dll) => ipcRenderer.invoke('install-demosaic', gameId, dll),
   applyUserPatch: (gameId, source) => ipcRenderer.invoke('apply-user-patch', gameId, source),
   uninstallLastPatch: (gameId) => ipcRenderer.invoke('uninstall-last-patch', gameId),
   setRenpyDebug: (gameId, enabled) => ipcRenderer.invoke('set-renpy-debug', gameId, enabled),

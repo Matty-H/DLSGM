@@ -12,6 +12,10 @@ import {
   saveLocationLabel,
   applyUserPatch,
   canInstallAutoTranslator,
+  canInstallDemosaic,
+  availableDemosaicPlugins,
+  DEMOSAIC_PLUGINS,
+  installDemosaic,
   clearGameSandbox,
   describeEngine,
   getGameToolsInfo,
@@ -88,6 +92,7 @@ export default function GameToolsSection({
   const hiddenTiles = useHiddenTiles();
   const [busy, setBusy] = useState<string | null>(null);
   const [language, setLanguage] = useState('en');
+  const [demosaicDll, setDemosaicDll] = useState(DEMOSAIC_PLUGINS[0].dll);
   // Sauvegarde modifiée par l'éditeur : la liste des copies (nouvelle copie « Avant modification ») est à relire.
   const [savesVersion, setSavesVersion] = useState(0);
   // Jeu déplacé vers un autre dossier de bibliothèque : chemins (sauvegardes, patchs) à relire.
@@ -129,6 +134,9 @@ export default function GameToolsSection({
   };
 
   const lastPatch = info?.patches[info.patches.length - 1];
+  const demosaicChoices = info ? availableDemosaicPlugins(info) : [];
+  // Le plugin choisi vient d'être installé (ou retiré) : retomber sur un choix possible.
+  if (demosaicChoices.length > 0 && !demosaicChoices.some(p => p.dll === demosaicDll)) setDemosaicDll(demosaicChoices[0].dll);
   const isWindows = window.electronAPI.platform === 'win32';
   const isRpgMakerWeb = info?.engine.engine === 'rpgmaker-mv' || info?.engine.engine === 'rpgmaker-mz';
   const renpyDebug = Boolean(info?.patches.some(patch => patch.kind === 'debug'));
@@ -290,6 +298,32 @@ export default function GameToolsSection({
               >
                 {busy === 'translate' ? t('Installation…') : t('Traduction auto (BepInEx)')}
               </button>
+            </div>
+          )}
+          {isWindows && canInstallDemosaic(info) && demosaicChoices.length > 0 && (
+            <div className="mb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={demosaicDll}
+                  options={demosaicChoices.map(p => ({ value: p.dll, label: tr(p.label) }))}
+                  onChange={setDemosaicDll}
+                  aria-label={t('Plugin de démosaïque')}
+                  className="w-auto flex-1 text-[13px]"
+                  disabled={busy !== null}
+                />
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => run('patches', 'demosaic', () => installDemosaic(gameId, demosaicDll))}
+                  className="btn text-[13px]"
+                >
+                  {busy === 'demosaic' ? t('Installation…') : t('Démosaïque (BepInEx)')}
+                </button>
+              </div>
+              <p className="mt-1 text-text-secondary">
+                {tr(demosaicChoices.find(p => p.dll === demosaicDll)?.hint ?? '')}{' '}
+                {t("Essaie un plugin ; sans effet, retire-le (« Retirer le dernier patch ») et prends-en un autre. Ajoute BepInEx s'il manque.")}
+              </p>
             </div>
           )}
           {info.engine.engine === 'unity' && info.engine.unityBackend === 'il2cpp' && (
