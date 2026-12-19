@@ -30,3 +30,4 @@
 1.11.0 Apple self-service
 1.11.1 Chatty Neighbours
 1.11.2 Better chat
+1.11.3 One RTC
