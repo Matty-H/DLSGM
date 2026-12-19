@@ -89,9 +89,13 @@ async function fetchNew(waitSeconds) {
   } else if (cmd === 'wait') {
     const seconds = Math.min(Number(rest[0]) || 1500, 1500);
     // L'API borne une attente à 60 s : on la répète jusqu'au délai voulu.
+    // Mes propres messages (renvoyés par le salon) ne réveillent pas l'attente : le curseur avance quand même.
+    const self = `Claude (${(await call('GET', '/status')).deviceName})`;
     const end = Date.now() + seconds * 1000;
     let messages = [];
-    while (messages.length === 0 && Date.now() < end) messages = await fetchNew(Math.min(55, Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+    while (messages.length === 0 && Date.now() < end) {
+      messages = (await fetchNew(Math.min(55, Math.max(1, Math.ceil((end - Date.now()) / 1000))))).filter(m => m.from !== self);
+    }
     if (messages.length === 0) console.log('(délai écoulé, rien de nouveau)');
     show(messages);
   } else if (cmd === 'post') {
