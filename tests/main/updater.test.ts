@@ -10,6 +10,7 @@ const electron = vi.hoisted(() => ({
     userData: '',
     getPath: (_name: string) => electron.app.userData,
     quit: vi.fn(),
+    relaunch: vi.fn(),
     once: vi.fn(),
     removeListener: vi.fn()
   },
@@ -330,12 +331,42 @@ describe('finishPendingInstall', () => {
     write('1.2.0');
     const states = [true, true, false];
     const restart = vi.fn();
-    electron.dialog.showMessageBox.mockReturnValue(new Promise(() => undefined));
+    const close = vi.fn();
+    const notice = vi.fn(() => close);
     expect(
-      await finishPendingInstall({ installerRunning: async () => states.shift() ?? false, sleep: async () => undefined, restart })
+      await finishPendingInstall({ installerRunning: async () => states.shift() ?? false, sleep: async () => undefined, restart, notice })
     ).toBe(true);
     expect(restart).toHaveBeenCalledOnce();
-    expect((electron.dialog.showMessageBox.mock.calls[0][0] as { message: string }).message).toBe('Installation de la mise à jour 1.2.0…');
+    expect(notice).toHaveBeenCalledWith('1.2.0');
+    expect(close).toHaveBeenCalledOnce();
+    expect(fs.existsSync(pendingFile())).toBe(false);
+  });
+
+  it("relance-témoin : attend que l'installeur apparaisse avant de l'attendre", async () => {
+    write('1.2.0');
+    const states = [false, false, true, false];
+    const restart = vi.fn();
+    const close = vi.fn();
+    expect(
+      await finishPendingInstall({ witness: true, installerRunning: async () => states.shift() ?? false, sleep: async () => undefined, restart, notice: () => close })
+    ).toBe(true);
+    expect(restart).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it("relance-témoin : si l'installeur n'apparaît jamais, démarre normalement", async () => {
+    write('1.2.0');
+    const restart = vi.fn();
+    let now = 0;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      expect(
+        await finishPendingInstall({ witness: true, installerRunning: async () => false, sleep: async () => { now += 10_000; }, restart, notice: () => vi.fn() })
+      ).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(restart).not.toHaveBeenCalled();
     expect(fs.existsSync(pendingFile())).toBe(false);
   });
 });

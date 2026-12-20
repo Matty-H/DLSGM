@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater';
 import log from 'electron-log';
 import type { AppUpdateInfo, UpdateCheckResult, UpdateDownloadProgress } from '../shared/ipc-types';
 import { tm } from './i18n';
+import { showUpdateNotice, UPDATE_WITNESS_ARG } from './update-notice';
 import { discardStagedUpdate, macInstallerRunning, macSelfUpdateBundle, scheduleMacInstall, stageMacUpdate, type StagedUpdate } from './mac-update';
 
 /**
@@ -122,6 +123,7 @@ function reportProgress(getWindow: () => BrowserWindow | null, progress: UpdateD
 
 const PENDING_FILE = 'pending-update.json';
 const INSTALL_WAIT_MS = 5 * 60_000;
+const INSTALLER_APPEAR_MS = 30_000;
 
 function pendingFile(): string {
   return path.join(app.getPath('userData'), PENDING_FILE);
@@ -165,6 +167,10 @@ export interface PendingInstallDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Fin de l'attente : relance sur la nouvelle version (app.relaunch + exit par défaut). */
   restart?: () => void;
+  /** Relance-témoin (argument UPDATE_WITNESS_ARG) : attend d'abord que l'installeur démarre. */
+  witness?: boolean;
+  /** Ouvre la fenêtre de progression ; renvoie sa fermeture. */
+  notice?: (version: string) => () => void;
 }
 
 /**
@@ -174,6 +180,7 @@ export interface PendingInstallDeps {
  * (le démarrage normal ne doit pas continuer).
  */
 export async function finishPendingInstall(deps: PendingInstallDeps = {}): Promise<boolean> {
+  deps = { witness: process.argv.includes(UPDATE_WITNESS_ARG), ...deps };
   const version = readPendingInstall();
   if (!version || compareVersions(version, app.getVersion()) <= 0) {
     if (version) clearPendingInstall(); // déjà installée
@@ -182,34 +189,44 @@ export async function finishPendingInstall(deps: PendingInstallDeps = {}): Promi
     return false;
   }
   const installerRunning = deps.installerRunning ?? updateInstallerRunning;
-  if (!(await installerRunning())) {
+  if (deps.witness) {
+    // Relance-témoin : l'installeur vient d'être lancé par l'instance qui se ferme, il peut mettre un instant à apparaître.
+    const sleepFirst = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+    const closeNotice = (deps.notice ?? showUpdateNotice)(version);
+    const appearDeadline = Date.now() + INSTALLER_APPEAR_MS;
+    let seen = await installerRunning();
+    while (!seen && Date.now() < appearDeadline) {
+      await sleepFirst(500);
+      seen = await installerRunning();
+    }
+    closeNotice();
+    if (!seen) {
+      clearPendingInstall();
+      discardStagedUpdate();
+      return false;
+    }
+  } else if (!(await installerRunning())) {
     // Rien en cours (installation pas lancée ou échouée) : la vérification habituelle la reproposera.
     clearPendingInstall();
     discardStagedUpdate();
     return false;
   }
+  await waitForInstall(version, installerRunning, deps);
+  return true;
+}
+
+/** Affiche la fenêtre de progression, attend la fin de l'installeur, puis relance DLSGM. */
+async function waitForInstall(version: string, installerRunning: () => Promise<boolean>, deps: PendingInstallDeps): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const notice = new AbortController();
-  void dialog
-    .showMessageBox({
-      type: 'info',
-      title: 'DLSGM',
-      message: tm('Installation de la mise à jour {version}…', { version }),
-      detail: tm('DLSGM redémarrera tout seul une fois la mise à jour installée.'),
-      buttons: ['OK'],
-      noLink: true,
-      signal: notice.signal
-    })
-    .catch(() => undefined);
+  const closeNotice = (deps.notice ?? showUpdateNotice)(version);
   const deadline = Date.now() + INSTALL_WAIT_MS;
   while (Date.now() < deadline && (await installerRunning())) await sleep(1000);
-  notice.abort();
+  closeNotice();
   clearPendingInstall();
   (deps.restart ?? (() => {
     app.relaunch();
     app.exit(0);
   }))();
-  return true;
 }
 
 /**
@@ -275,7 +292,12 @@ async function downloadAndOfferInstall(getWindow: () => BrowserWindow | null, ve
   // electron-updater ouvre l'assistant de l'installeur NSIS, comme une
   // première installation. « Au redémarrage » installe aussi en silence, à
   // la fermeture (autoInstallOnAppQuit).
-  if (choice === 0) autoUpdater.quitAndInstall(true, true);
+  if (choice === 0) {
+    // L'installeur tourne sans rien afficher : une relance « témoin » montre la fenêtre de progression
+    // pendant ce temps, puis ouvre la nouvelle version (finishPendingInstall).
+    app.relaunch({ args: [...process.argv.slice(1).filter(a => a !== UPDATE_WITNESS_ARG), UPDATE_WITNESS_ARG] });
+    autoUpdater.quitAndInstall(true, true);
+  }
 }
 
 // macOS, « Au redémarrage » : l'échange des bundles est lancé à la fermeture.
