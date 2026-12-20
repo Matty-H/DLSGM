@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import Select from '../Select/Select';
 import SaveBackups from '../SaveBackups/SaveBackups';
 import TextTools from './TextTools';
 import CheatTables from './CheatTables';
@@ -7,26 +6,18 @@ import KeyRemapEditor from '../KeyRemapEditor/KeyRemapEditor';
 import type { KeyMapping } from '../../../../shared/key-remap';
 import RpgSaveEditor from './RpgSaveEditor';
 import GameLocation from './GameLocation';
+import GamePatches from './GamePatches';
 import {
-  TRANSLATION_LANGUAGES,
   saveLocationLabel,
-  applyUserPatch,
-  canInstallAutoTranslator,
-  canInstallDemosaic,
-  availableDemosaicPlugins,
-  DEMOSAIC_PLUGINS,
-  installDemosaic,
   clearGameSandbox,
   describeEngine,
   getGameToolsInfo,
-  installAutoTranslator,
   ipcErrorMessage,
   openSaveLocation,
-  uninstallLastPatch,
   type GameToolsInfo
 } from '../../lib/gameTools.js';
 import { releaseLabel } from '../../lib/releaseInfo.js';
-import { t, tr, uiLocale } from '../../lib/i18n.js';
+import { t, uiLocale } from '../../lib/i18n.js';
 import Trans from '../Trans/Trans';
 import { Tile, useHiddenTiles } from '../TileGrid/TileGrid';
 import { errorTile } from '../../lib/tileLayout.js';
@@ -91,8 +82,6 @@ export default function GameToolsSection({
   const [error, setError] = useState<{ tile: TileId; message: string } | null>(null);
   const hiddenTiles = useHiddenTiles();
   const [busy, setBusy] = useState<string | null>(null);
-  const [language, setLanguage] = useState('en');
-  const [demosaicDll, setDemosaicDll] = useState(DEMOSAIC_PLUGINS[0].dll);
   // Sauvegarde modifiée par l'éditeur : la liste des copies (nouvelle copie « Avant modification ») est à relire.
   const [savesVersion, setSavesVersion] = useState(0);
   // Jeu déplacé vers un autre dossier de bibliothèque : chemins (sauvegardes, patchs) à relire.
@@ -133,10 +122,6 @@ export default function GameToolsSection({
     if (confirmed) run('sandbox', 'clear-sandbox', () => clearGameSandbox(gameId));
   };
 
-  const lastPatch = info?.patches[info.patches.length - 1];
-  const demosaicChoices = info ? availableDemosaicPlugins(info) : [];
-  // Le plugin choisi vient d'être installé (ou retiré) : retomber sur un choix possible.
-  if (demosaicChoices.length > 0 && !demosaicChoices.some(p => p.dll === demosaicDll)) setDemosaicDll(demosaicChoices[0].dll);
   const isWindows = window.electronAPI.platform === 'win32';
   const isRpgMakerWeb = info?.engine.engine === 'rpgmaker-mv' || info?.engine.engine === 'rpgmaker-mz';
   const renpyDebug = Boolean(info?.patches.some(patch => patch.kind === 'debug'));
@@ -278,84 +263,14 @@ export default function GameToolsSection({
 
       {info && (
         <Tile id="patches" className={TILE_CLASS}>
-          <h4 className="section-title m-0 mb-2">{t('Patchs')}</h4>
-
-          {canInstallAutoTranslator(info) && (
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <Select
-                value={language}
-                options={TRANSLATION_LANGUAGES.map(l => ({ value: l.code, label: tr(l.label) }))}
-                onChange={setLanguage}
-                aria-label={t('Langue de traduction')}
-                className="w-auto flex-1 text-[13px]"
-                disabled={busy !== null}
-              />
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => run('patches', 'translate', () => installAutoTranslator(gameId, language))}
-                className="btn text-[13px]"
-              >
-                {busy === 'translate' ? t('Installation…') : t('Traduction auto (BepInEx)')}
-              </button>
-            </div>
-          )}
-          {isWindows && canInstallDemosaic(info) && demosaicChoices.length > 0 && (
-            <div className="mb-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  value={demosaicDll}
-                  options={demosaicChoices.map(p => ({ value: p.dll, label: tr(p.label) }))}
-                  onChange={setDemosaicDll}
-                  aria-label={t('Plugin de démosaïque')}
-                  className="w-auto flex-1 text-[13px]"
-                  disabled={busy !== null}
-                />
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => run('patches', 'demosaic', () => installDemosaic(gameId, demosaicDll))}
-                  className="btn text-[13px]"
-                >
-                  {busy === 'demosaic' ? t('Installation…') : t('Démosaïque (BepInEx)')}
-                </button>
-              </div>
-              <p className="mt-1 text-text-secondary">
-                {tr(demosaicChoices.find(p => p.dll === demosaicDll)?.hint ?? '')}{' '}
-                {t("Essaie un plugin ; sans effet, retire-le (« Retirer le dernier patch ») et prends-en un autre. Ajoute BepInEx s'il manque.")}
-              </p>
-            </div>
-          )}
-          {info.engine.engine === 'unity' && info.engine.unityBackend === 'il2cpp' && (
-            <p className="mb-2 text-text-secondary">{t('Unity IL2CPP : traduction auto non prise en charge (nécessite BepInEx 6).')}</p>
-          )}
-
-          {info.patches.map(patch => (
-            <div key={patch.id} className="mb-1 truncate rounded-sm bg-bg-deep px-2.5 py-1.5" title={patch.name}>
-              {patch.kind === 'debug' ? t("Mode debug Ren'Py") : patch.name}
-            </div>
-          ))}
-
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" disabled={busy !== null} onClick={() => run('patches', 'zip', () => applyUserPatch(gameId, 'zip'))} className="btn text-[13px]">
-              {busy === 'zip' ? t('Application…') : t('Patch .zip…')}
-            </button>
-            <button type="button" disabled={busy !== null} onClick={() => run('patches', 'folder', () => applyUserPatch(gameId, 'folder'))} className="btn text-[13px]">
-              {busy === 'folder' ? t('Application…') : t('Patch dossier…')}
-            </button>
-            {lastPatch && (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => run('patches', 'uninstall', () => uninstallLastPatch(gameId))}
-                className="btn btn-ghost text-[13px]"
-                title={t('Désinstaller : {name}', { name: lastPatch.name })}
-              >
-                {busy === 'uninstall' ? t('Désinstallation…') : t('Retirer le dernier patch')}
-              </button>
-            )}
-          </div>
-          {errorIn('patches')}
+          <GamePatches
+            gameId={gameId}
+            info={info}
+            isWindows={isWindows}
+            busy={busy}
+            run={(label, action) => run('patches', label, action)}
+            error={errorIn('patches')}
+          />
         </Tile>
       )}
 

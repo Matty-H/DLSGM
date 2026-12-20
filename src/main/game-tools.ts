@@ -709,7 +709,7 @@ export async function installDemosaic(gameDir: string, installRoot: string, info
   }
   // IL2CPP : BepInEx 6 n'est pas fourni par DLSGM (pas de version stable), il doit déjà être dans le jeu.
   if (il2cpp && !exists(path.join(installRoot, 'BepInEx', 'core', 'BepInEx.Unity.IL2CPP.dll'))) {
-    throw new Error(tm("Jeu Unity IL2CPP : installe d'abord BepInEx 6 (IL2CPP, build be) dans le jeu avec « Patch .zip… », puis relance le démosaïque."));
+    throw new Error(tm("Jeu Unity IL2CPP : installe d'abord BepInEx 6 (IL2CPP, build be) dans le jeu avec « Mon patch › Un .zip… », puis relance le démosaïque."));
   }
   const hasBepInEx = exists(path.join(installRoot, 'BepInEx', 'core'));
   if (!hasBepInEx && !info.arch) {

@@ -88,7 +88,7 @@ export const DEMOSAIC_PLUGINS: { dll: string; label: string; hint: string }[] = 
 const DEMOSAIC_IL2CPP = {
   dll: DEMOSAIC_IL2CPP_DLL,
   label: msg('Standard IL2CPP'),
-  hint: msg("Version IL2CPP du plugin Standard. Demande BepInEx 6 (IL2CPP) déjà installé dans le jeu : ajoute-le d'abord avec « Patch .zip… ».")
+  hint: msg("Version IL2CPP du plugin Standard. Demande BepInEx 6 (IL2CPP) déjà installé dans le jeu : ajoute-le d'abord avec « Mon patch › Un .zip… ».")
 };
 
 /** Plugins de démosaïque pas encore installés sur ce jeu. */
