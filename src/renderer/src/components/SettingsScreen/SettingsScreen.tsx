@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Power, Camera, Clapperboard, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Keyboard, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
+import { Power, Bug, Camera, ChevronDown, Clapperboard, Flag, PackageOpen, Save, ScanText, ShieldCheck, Download, ExternalLink, Eye, FolderOpen, Gamepad2, Globe, HardDrive, Keyboard, Layers, Languages, Library, MousePointerClick, PanelsTopLeft, RefreshCw, ScanEye, type LucideIcon } from 'lucide-react';
 import { resetAndRedownloadImages, updateAllMetadata, type BulkUpdateResult } from '../../lib/dataFetcher.js';
 import { ipcErrorMessage } from '../../lib/gameTools.js';
 import GenreTranslationsEditor from '../GenreTranslationsEditor/GenreTranslationsEditor';
@@ -439,20 +439,87 @@ function CheatAutorunRow({ cheatEnginePath }: { cheatEnginePath: string }) {
   );
 }
 
-/** Un outil de l'onglet « Outils en jeu » : en-tête (icône, nom, résumé) puis ses réglages, dans son propre cadre. */
-function ToolGroup({ Icon, title, summary, children }: { Icon: LucideIcon; title: string; summary: ReactNode; children: ReactNode }) {
+/** Pastille d'état d'un outil (en-tête d'un ToolGroup) : vert d'accent quand il est actif ou prêt. */
+function ToolStatus({ on, children }: { on: boolean; children: ReactNode }) {
   return (
-    <section className="panel mb-6 border border-divider px-5 pb-1 pt-4">
-      <div className="flex items-center gap-3 border-b border-divider pb-3">
+    <span className={`flex-shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${on ? 'bg-accent/15 text-accent' : 'bg-bg-deep text-text-muted'}`}>
+      {children}
+    </span>
+  );
+}
+
+/** État d'un outil qu'on active ou non. */
+function OnOff({ on }: { on: boolean }) {
+  return <ToolStatus on={on}>{on ? t('Activé') : t('Désactivé')}</ToolStatus>;
+}
+
+/** État d'un outil externe : dossier trouvé (prêt) ou pas encore réglé. */
+function ReadyStatus({ ready }: { ready: boolean }) {
+  return <ToolStatus on={ready}>{ready ? t('Prêt') : t('À configurer')}</ToolStatus>;
+}
+
+// Cartes ouvertes (par titre), gardées le temps de la session : changer d'onglet ou quitter les
+// paramètres ne les referme pas ; relancer l'appli les referme toutes (état en mémoire, jamais écrit).
+const openToolGroups = new Set<string>();
+
+/**
+ * Un outil qui n'a qu'un interrupteur : pas de menu déroulant, son réglage est
+ * affiché tel quel dans une carte à l'icône de l'outil.
+ */
+function ToolToggleCard({ Icon, children }: { Icon: LucideIcon; children: ReactNode }) {
+  return (
+    <section className="panel mb-4 flex items-center gap-3 border border-divider px-5">
+      <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md bg-accent/15 text-accent">
+        <Icon size={18} strokeWidth={2.25} />
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Un outil des onglets « Lancement » et « Outils en jeu » : en-tête cliquable
+ * (icône, nom, résumé, état) qui déplie ses réglages. Replié au lancement de
+ * l'appli : un onglet se lit d'un coup d'œil, on ouvre l'outil qu'on veut régler.
+ */
+function ToolGroup({
+  Icon,
+  title,
+  summary,
+  status,
+  children
+}: {
+  Icon: LucideIcon;
+  title: string;
+  summary: ReactNode;
+  status?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(() => openToolGroups.has(title));
+  const toggle = () => {
+    if (open) openToolGroups.delete(title);
+    else openToolGroups.add(title);
+    setOpen(!open);
+  };
+  return (
+    <section className="panel mb-4 border border-divider px-5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className={`flex w-full items-center gap-3 rounded-md bg-transparent py-4 text-left text-text focus-visible:outline-2 focus-visible:outline-accent ${open ? 'border-b border-divider' : ''}`}
+      >
         <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md bg-accent/15 text-accent">
           <Icon size={18} strokeWidth={2.25} />
         </span>
-        <div className="min-w-0">
-          <h3 className="m-0 text-[17px] font-bold">{title}</h3>
-          <p className="m-0 text-[12px] text-text-muted">{summary}</p>
-        </div>
-      </div>
-      {children}
+        <span className="min-w-0 flex-1">
+          <span className="m-0 block text-[17px] font-bold">{title}</span>
+          <span className="m-0 block text-[12px] text-text-muted">{summary}</span>
+        </span>
+        {status}
+        <ChevronDown size={18} className={`flex-shrink-0 text-text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="pb-1">{children}</div>}
     </section>
   );
 }
@@ -1116,6 +1183,7 @@ export default function SettingsScreen({
 
         {section === 'launch' && (
           <>
+          <ToolToggleCard Icon={Save}>
           <SettingRow
             label={t("Copier les sauvegardes à la fermeture d'un jeu")}
             description={t('Copie les dossiers de sauvegarde détectés (page du jeu › Outils) dans les données de DLSGM à chaque fin de partie, si quelque chose a changé. Les 10 dernières copies automatiques sont gardées par jeu ; restauration depuis la page du jeu.')}
@@ -1128,8 +1196,10 @@ export default function SettingsScreen({
               onChange={e => setAutoBackupSaves(e.target.checked)}
             />
           </SettingRow>
+          </ToolToggleCard>
           {isWindows && (
           <>
+          <ToolToggleCard Icon={ShieldCheck}>
           <SettingRow
             label={t('Lancer les jeux dans Sandboxie-Plus')}
             description={
@@ -1165,6 +1235,8 @@ export default function SettingsScreen({
               onChange={e => setSandboxLaunch(e.target.checked)}
             />
           </SettingRow>
+          </ToolToggleCard>
+          <ToolGroup Icon={Flag} title="Locale Emulator" summary={t('Lance un jeu en locale japonaise sans changer celle du PC.')} status={<ReadyStatus ready={Boolean(localeEmulatorPath && leStatus?.installed)} />}>
           <SettingRow
             label={t('Dossier de Locale Emulator')}
             description={
@@ -1206,6 +1278,8 @@ export default function SettingsScreen({
               {t('Parcourir')}
             </button>
           </SettingRow>
+          </ToolGroup>
+          <ToolGroup Icon={ScanText} title="Textractor" summary={t("Extrait le texte d'un jeu pendant la partie.")} status={<ReadyStatus ready={Boolean(textractorPath && (textractorFound?.x86 || textractorFound?.x64))} />}>
           <SettingRow
             label={t('Dossier de Textractor')}
             description={
@@ -1261,6 +1335,8 @@ export default function SettingsScreen({
               ))}
             </div>
           </SettingRow>
+          </ToolGroup>
+          <ToolGroup Icon={Bug} title="Cheat Engine" summary={t('Ouvre les tables de triche (.CT) des jeux.')} status={<ReadyStatus ready={Boolean(cheatEngineExe)} />}>
           <SettingRow
             label={t('Dossier de Cheat Engine')}
             description={
@@ -1303,52 +1379,55 @@ export default function SettingsScreen({
             </button>
           </SettingRow>
           {window.electronAPI.platform === 'win32' && <CheatAutorunRow cheatEnginePath={settings.cheatEnginePath ?? ''} />}
+          </ToolGroup>
           </>
           )}
+          <ToolToggleCard Icon={PackageOpen}>
           <SettingRow
             label={t("Extracteur d'images RPG Maker")}
             description={t('Ajoute « Extraire images et sons » sur la page des jeux RPG Maker MV / MZ chiffrés (.rpgmvp, .png_, .ogg_…) : les fichiers sont déchiffrés dans le dossier de travaux du jeu, jamais dans le dossier du jeu.')}
           >
             <input type="checkbox" className="toggle" aria-label={t("Extracteur d'images RPG Maker")} checked={rpgMakerExtractor} onChange={e => setRpgMakerExtractor(e.target.checked)} />
           </SettingRow>
+          </ToolToggleCard>
           </>
         )}
 
         {section === 'clicker' && (
           <>
-            <ToolGroup Icon={PanelsTopLeft} title={t('Overlay en jeu')} summary={t("Maj+Tab pendant une partie lancée depuis DLSGM — c'est là qu'on ajoute les outils ci-dessous à un jeu.")}>
+            <ToolToggleCard Icon={PanelsTopLeft}>
               <SettingRow
                 label={t("Activer l'overlay (Maj+Tab)")}
                 description={t("Affiche par-dessus le jeu : temps de session, temps de jeu total, et une case par outil pour l'ajouter à ce jeu. Fenêtré ou plein écran sans bordure seulement (pas le plein écran exclusif). Maj+Tab n'est pris que pendant la partie.")}
               >
                 <input type="checkbox" className="toggle" aria-label={t('Overlay en jeu')} checked={overlayEnabled} onChange={e => setOverlayEnabled(e.target.checked)} />
               </SettingRow>
-            </ToolGroup>
+            </ToolToggleCard>
 
             {isWindows && (
             <>
-            <ToolGroup Icon={MousePointerClick} title={t('Auto-clicker')} summary={t('Clics à intervalle régulier, au curseur ou sur un point fixe — raccourci {hotkey}.', { hotkey: autoClicker.hotkey })}>
+            <ToolGroup Icon={MousePointerClick} title={t('Auto-clicker')} summary={t('Clics à intervalle régulier, au curseur ou sur un point fixe — raccourci {hotkey}.', { hotkey: autoClicker.hotkey })} status={<OnOff on={autoClicker.enabled} />}>
               <AutoClickerSettings value={autoClicker} onChange={setAutoClicker} isDirty={clickerDirty} />
             </ToolGroup>
 
-            <ToolGroup Icon={ScanEye} title={t('Détecteur de rythme')} summary={t('Clique (ou appuie sur une touche) quand une note passe dans une zone — raccourci {hotkey}.', { hotkey: pixelTrigger.hotkey })}>
+            <ToolGroup Icon={ScanEye} title={t('Détecteur de rythme')} summary={t('Clique (ou appuie sur une touche) quand une note passe dans une zone — raccourci {hotkey}.', { hotkey: pixelTrigger.hotkey })} status={<OnOff on={pixelTrigger.enabled} />}>
               <PixelTriggerSettings value={pixelTrigger} onChange={setPixelTrigger} clickerHotkey={autoClicker.hotkey} isDirty={triggerDirty} />
             </ToolGroup>
 
-            <ToolGroup Icon={Clapperboard} title={t('Enregistreur de macros')} summary={t('Enregistre clics et touches dans le jeu, puis les rejoue — {record} enregistre, {play} rejoue.', { record: macroRecorder.recordHotkey, play: macroRecorder.playHotkey })}>
+            <ToolGroup Icon={Clapperboard} title={t('Enregistreur de macros')} summary={t('Enregistre clics et touches dans le jeu, puis les rejoue — {record} enregistre, {play} rejoue.', { record: macroRecorder.recordHotkey, play: macroRecorder.playHotkey })} status={<OnOff on={macroRecorder.enabled} />}>
               <MacroSettings value={macroRecorder} onChange={setMacroRecorder} takenHotkeys={[autoClicker.hotkey, pixelTrigger.hotkey, ocrTranslate.hotkey, screenshot.hotkey]} isDirty={macroDirty} />
             </ToolGroup>
 
-            <ToolGroup Icon={Keyboard} title={t('Touches des jeux')} summary={t('Change les touches d’un jeu : une touche du clavier en envoie une autre.')}>
+            <ToolToggleCard Icon={Keyboard}>
               <SettingRow
                 label={t('Activer le remappage des touches')}
                 description={t("Les touches se choisissent sur la page de chaque jeu. Elles ne changent que pendant une partie lancée depuis DLSGM, quand le jeu est au premier plan. Un jeu lancé en administrateur ne les reçoit pas si DLSGM ne l'est pas.")}
               >
                 <input type="checkbox" className="toggle" aria-label={t('Activer le remappage des touches')} checked={Boolean(keyRemapEnabled)} onChange={e => setKeyRemapEnabled(e.target.checked)} />
               </SettingRow>
-            </ToolGroup>
+            </ToolToggleCard>
 
-            <ToolGroup Icon={Languages} title={t("Traduction à l'écran")} summary={t('Lit le texte du jeu (OCR de Windows) et affiche sa traduction par-dessus — raccourci {hotkey}.', { hotkey: ocrTranslate.hotkey })}>
+            <ToolGroup Icon={Languages} title={t("Traduction à l'écran")} summary={t('Lit le texte du jeu (OCR de Windows) et affiche sa traduction par-dessus — raccourci {hotkey}.', { hotkey: ocrTranslate.hotkey })} status={<OnOff on={ocrTranslate.enabled} />}>
               <OcrSettings
                 value={ocrTranslate}
                 onChange={setOcrTranslate}
@@ -1357,7 +1436,7 @@ export default function SettingsScreen({
               />
             </ToolGroup>
 
-            <ToolGroup Icon={Camera} title={t("Captures d'écran")} summary={t('La fenêtre du jeu seule, dans le dossier de travaux du jeu (captures/) — raccourci {hotkey}.', { hotkey: screenshot.hotkey })}>
+            <ToolGroup Icon={Camera} title={t("Captures d'écran")} summary={t('La fenêtre du jeu seule, dans le dossier de travaux du jeu (captures/) — raccourci {hotkey}.', { hotkey: screenshot.hotkey })} status={<OnOff on={screenshot.enabled} />}>
               <SettingRow
                 label={t('Activer les captures')}
                 description={t("Pendant une partie lancée depuis DLSGM, le raccourci capture la fenêtre du jeu (pas tout l'écran) dans <travaux>/<ID>/captures/ : jamais envoyées en partage réseau, gardées si le jeu est supprimé. Galerie sur la page du jeu et dans l'overlay. Les témoins et fenêtres de DLSGM n'apparaissent pas sur les captures.")}
